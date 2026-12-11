@@ -725,6 +725,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Blurs what lies behind this element by `radius`, as CSS's
+    /// `backdrop-filter: blur()`. Pair it with a translucent background.
+    fn backdrop_blur(mut self, radius: crate::Pixels) -> Self {
+        self.style().backdrop_blur = Some(radius);
+        self
+    }
+
     /// Sets the grid columns of this element.
     fn grid_cols(mut self, cols: u16) -> Self {
         self.style().grid_cols = Some(GridTemplate {

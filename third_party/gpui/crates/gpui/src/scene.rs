@@ -41,6 +41,9 @@ pub struct Scene {
     /// Composited by `gpui_wgpu`'s `ExternalSpritePipeline` without going
     /// through the sprite atlas. See [`crate::external_texture`].
     pub external_sprites: Vec<ExternalSprite>,
+    /// Regions whose backdrop — everything drawn under them so far — is
+    /// blurred before the rest of the scene is drawn on top.
+    pub backdrop_blurs: Vec<BackdropBlur>,
 }
 
 #[expect(missing_docs)]
@@ -58,6 +61,7 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.external_sprites.clear();
+        self.backdrop_blurs.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -129,6 +133,10 @@ impl Scene {
                 sprite.order = order;
                 self.external_sprites.push(sprite.clone());
             }
+            Primitive::BackdropBlur(blur) => {
+                blur.order = order;
+                self.backdrop_blurs.push(*blur);
+            }
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -187,6 +195,8 @@ impl Scene {
             surfaces_iter: self.surfaces.iter().peekable(),
             external_sprites_start: 0,
             external_sprites_iter: self.external_sprites.iter().peekable(),
+            backdrop_blurs_start: 0,
+            backdrop_blurs_iter: self.backdrop_blurs.iter().peekable(),
         }
     }
 }
@@ -200,6 +210,7 @@ impl Scene {
     allow(dead_code)
 )]
 pub(crate) enum PrimitiveKind {
+    BackdropBlur,
     Shadow,
     #[default]
     Quad,
@@ -230,6 +241,7 @@ pub enum Primitive {
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
     ExternalSprite(ExternalSprite),
+    BackdropBlur(BackdropBlur),
 }
 
 #[expect(missing_docs)]
@@ -245,6 +257,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::ExternalSprite(sprite) => &sprite.bounds,
+            Primitive::BackdropBlur(blur) => &blur.bounds,
         }
     }
 
@@ -259,6 +272,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::ExternalSprite(sprite) => &sprite.content_mask,
+            Primitive::BackdropBlur(blur) => &blur.content_mask,
         }
     }
 }
@@ -289,6 +303,8 @@ struct BatchIterator<'a> {
     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
     external_sprites_start: usize,
     external_sprites_iter: Peekable<slice::Iter<'a, ExternalSprite>>,
+    backdrop_blurs_start: usize,
+    backdrop_blurs_iter: Peekable<slice::Iter<'a, BackdropBlur>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -325,6 +341,10 @@ impl<'a> Iterator for BatchIterator<'a> {
             (
                 self.external_sprites_iter.peek().map(|s| s.order),
                 PrimitiveKind::ExternalSprite,
+            ),
+            (
+                self.backdrop_blurs_iter.peek().map(|b| b.order),
+                PrimitiveKind::BackdropBlur,
             ),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
@@ -487,6 +507,20 @@ impl<'a> Iterator for BatchIterator<'a> {
                     externals_start..externals_end,
                 ))
             }
+            PrimitiveKind::BackdropBlur => {
+                let blurs_start = self.backdrop_blurs_start;
+                let mut blurs_end = blurs_start + 1;
+                self.backdrop_blurs_iter.next();
+                while self
+                    .backdrop_blurs_iter
+                    .next_if(|blur| (blur.order, batch_kind) < max_order_and_kind)
+                    .is_some()
+                {
+                    blurs_end += 1;
+                }
+                self.backdrop_blurs_start = blurs_end;
+                Some(PrimitiveBatch::BackdropBlurs(blurs_start..blurs_end))
+            }
         }
     }
 }
@@ -524,6 +558,9 @@ pub enum PrimitiveBatch {
     /// id — each entry references its own external `wgpu::Texture` imported
     /// from a platform handle.
     ExternalSprites(Range<usize>),
+    /// Indices into [`Scene::backdrop_blurs`]. Each one reads what the
+    /// batches before it drew, so a renderer has to finish those first.
+    BackdropBlurs(Range<usize>),
 }
 
 #[derive(Default, Debug, Copy, Clone)]
@@ -803,6 +840,28 @@ impl Debug for ExternalSprite {
 impl From<ExternalSprite> for Primitive {
     fn from(sprite: ExternalSprite) -> Self {
         Primitive::ExternalSprite(sprite)
+    }
+}
+
+/// A region whose backdrop is blurred: what the scene has drawn under
+/// `bounds` so far is replaced by a Gaussian blur of it, clipped to the
+/// rounded corners and to `content_mask`. Whatever is painted over the region
+/// afterwards — typically a translucent background — shows the blur through.
+#[derive(Clone, Copy, Debug)]
+#[allow(missing_docs)]
+pub struct BackdropBlur {
+    pub order: DrawOrder,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+    /// How far the blur spreads, in device pixels: about twice the standard
+    /// deviation of the Gaussian.
+    pub radius: ScaledPixels,
+}
+
+impl From<BackdropBlur> for Primitive {
+    fn from(blur: BackdropBlur) -> Self {
+        Primitive::BackdropBlur(blur)
     }
 }
 

@@ -20,6 +20,7 @@ use gpui_util::ResultExt;
 pub fn external_image(handle: ExternalGpuTextureHandle) -> ExternalImage {
     ExternalImage {
         handle,
+        corner_radii: Corners::default(),
         source_location: panic::Location::caller(),
     }
 }
@@ -30,7 +31,17 @@ pub fn external_image(handle: ExternalGpuTextureHandle) -> ExternalImage {
 /// instead.
 pub struct ExternalImage {
     handle: ExternalGpuTextureHandle,
+    corner_radii: Corners<Pixels>,
     source_location: &'static panic::Location<'static>,
+}
+
+impl ExternalImage {
+    /// Round the corners of the image by `radius`, clipping the texture to
+    /// them. The radii are kept within half the image's sides.
+    pub fn rounded(mut self, radius: Pixels) -> Self {
+        self.corner_radii = Corners::all(radius);
+        self
+    }
 }
 
 impl IntoElement for ExternalImage {
@@ -94,10 +105,14 @@ impl Element for ExternalImage {
         _cx: &mut crate::App,
     ) {
         // Pass through to Window::paint_external_image which emits the
-        // ExternalSprite scene primitive. Corner radii default to zero —
-        // wrap in a styled container if rounded corners are needed.
+        // ExternalSprite scene primitive. Corner radii default to zero;
+        // `rounded` sets them, clamped to the element's size.
         window
-            .paint_external_image(bounds, Corners::default(), self.handle.clone())
+            .paint_external_image(
+                bounds,
+                self.corner_radii.clamp_radii_for_quad_size(bounds.size),
+                self.handle.clone(),
+            )
             .log_err();
     }
 }

@@ -1334,6 +1334,85 @@ fn fs_external_sprite(input: ExternalSpriteVarying) -> @location(0) vec4<f32> {
     return blend_color(sample, sprite.opacity * saturate(0.5 - distance));
 }
 
+// --- backdrop blurs --- //
+//
+// A separable Gaussian over what the frame already holds. The renderer copies
+// the region the blur reads into `t_backdrop`, runs the horizontal pass into an
+// intermediate texture, then the vertical pass from it back into the frame,
+// clipped to the rounded bounds. `params` is the direction of the pass and the
+// standard deviation, in device pixels.
+
+struct BackdropBlur {
+    draw_bounds: Bounds,
+    bounds: Bounds,
+    content_mask: Bounds,
+    corner_radii: Corners,
+    source: Bounds,
+    params: vec4<f32>,
+}
+@group(1) @binding(0) var<storage, read> b_backdrop_blurs: array<BackdropBlur>;
+@group(1) @binding(1) var t_backdrop: texture_2d<f32>;
+@group(1) @binding(2) var s_backdrop: sampler;
+
+// Taps on each side of the centre. They are spread over three standard
+// deviations, and the linear sampler fills the gaps between them.
+const BACKDROP_BLUR_TAPS: i32 = 12;
+
+struct BackdropBlurVarying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) blur_id: u32,
+    @location(1) clip_distances: vec4<f32>,
+}
+
+@vertex
+fn vs_backdrop_blur(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> BackdropBlurVarying {
+    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    let blur = b_backdrop_blurs[instance_id];
+
+    var out = BackdropBlurVarying();
+    out.position = to_device_position(unit_vertex, blur.draw_bounds);
+    out.blur_id = instance_id;
+    out.clip_distances = distance_from_clip_rect(unit_vertex, blur.draw_bounds, blur.content_mask);
+    return out;
+}
+
+// The Gaussian along `params.xy` around `point`, reading only inside `source`.
+fn backdrop_blur_sample(point: vec2<f32>, blur: BackdropBlur) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(t_backdrop));
+    let low = blur.source.origin + vec2<f32>(0.5);
+    let high = blur.source.origin + blur.source.size - vec2<f32>(0.5);
+    let direction = blur.params.xy;
+    let sigma = max(blur.params.z, 0.5);
+    let spacing = sigma * 3.0 / f32(BACKDROP_BLUR_TAPS);
+    var sum = vec4<f32>(0.0);
+    var weight_sum = 0.0;
+    for (var i = -BACKDROP_BLUR_TAPS; i <= BACKDROP_BLUR_TAPS; i++) {
+        let offset = f32(i) * spacing;
+        let weight = exp(-0.5 * (offset / sigma) * (offset / sigma));
+        let at = clamp(point + direction * offset, low, high);
+        sum += textureSampleLevel(t_backdrop, s_backdrop, at / size, 0.0) * weight;
+        weight_sum += weight;
+    }
+    return sum / weight_sum;
+}
+
+@fragment
+fn fs_backdrop_blur_pass(input: BackdropBlurVarying) -> @location(0) vec4<f32> {
+    let blur = b_backdrop_blurs[input.blur_id];
+    return backdrop_blur_sample(input.position.xy, blur);
+}
+
+@fragment
+fn fs_backdrop_blur(input: BackdropBlurVarying) -> @location(0) vec4<f32> {
+    if (any(input.clip_distances < vec4<f32>(0.0))) {
+        return vec4<f32>(0.0);
+    }
+    let blur = b_backdrop_blurs[input.blur_id];
+    let color = backdrop_blur_sample(input.position.xy, blur);
+    let distance = quad_sdf(input.position.xy, blur.bounds, blur.corner_radii);
+    return blend_color(color, saturate(0.5 - distance));
+}
+
 // --- surfaces --- //
 
 struct SurfaceParams {

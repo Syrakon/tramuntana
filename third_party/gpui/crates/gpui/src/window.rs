@@ -3901,6 +3901,35 @@ impl Window {
         Ok(())
     }
 
+    /// Blur what has been painted under `bounds` so far, inside the rounded
+    /// `corner_radii`, so that whatever is painted over it afterwards shows
+    /// the blur through. `radius` is how far the blur spreads.
+    ///
+    /// Renderers that cannot read back the frame leave the backdrop as it is.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_backdrop_blur(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        radius: Pixels,
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let bounds = self.snap_bounds(bounds);
+        let content_mask = self.snapped_content_mask();
+        self.next_frame
+            .scene
+            .insert_primitive(crate::scene::BackdropBlur {
+                order: 0,
+                bounds,
+                content_mask,
+                corner_radii: corner_radii.scale(scale_factor),
+                radius: radius.scale(scale_factor),
+            });
+    }
+
     /// Paint a surface into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.

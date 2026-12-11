@@ -843,6 +843,9 @@ impl MetalRenderer {
                     command_encoder,
                 ),
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+                // The backdrop is not read back here yet: what lies under a
+                // blurred region shows unblurred.
+                PrimitiveBatch::BackdropBlurs(_) => true,
                 PrimitiveBatch::ExternalSprites(_) => {
                     // Stage 2 cross-API texture handoff. macOS port would use
                     // IOSurface; not wired in the Metal renderer yet.
