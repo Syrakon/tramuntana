@@ -704,7 +704,11 @@ impl ShapedTextSlice {
 
         let removable_glyphs_to_trim = trimmed_glyph_count.min(removable_glyphs);
         let removable_advance_to_trim = trimmed_advance.min(removable_advance);
-        let hangable_glyphs_to_trim = trimmed_glyph_count - removable_glyphs_to_trim;
+        // Callers such as `truncated_to_advance` can split off more than the trailing
+        // white space, so the hangable part is bounded by what the slice actually has.
+        let hangable_glyphs = self.trailing_white_space.hangable.count;
+        let hangable_glyphs_to_trim =
+            (trimmed_glyph_count - removable_glyphs_to_trim).min(hangable_glyphs);
         let hangable_advance_to_trim =
             (trimmed_advance - removable_advance_to_trim).min(self.hangable_advance());
 
@@ -729,10 +733,10 @@ impl ShapedTextSlice {
                     removable_advance_to_trim,
                 ),
             },
-            // TODO: This is only correct because this function only splits off removable
-            // white space. Once that changes this should be calculated based on what is
-            // split off.
-            all_white_space: true,
+            // The split-off glyphs are all white space only when every one of them came
+            // out of the trailing removable or hangable white space.
+            all_white_space: removable_glyphs_to_trim + hangable_glyphs_to_trim ==
+                trimmed_glyph_count,
         })
     }
 
