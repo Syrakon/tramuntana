@@ -197,7 +197,11 @@ impl Pipeline {
                 discard_bc,
             ))
             .inspect_err(|error| warn!("Sending script exit message failed ({error})."));
-        !matches!(result, Err(SendError::Disconnected))
+        // Any failure means the event loop never gets the message, so it will
+        // never answer that the pipeline exited: a content process that is
+        // gone shows up as a broken pipe, not only as `Disconnected`. Waiting
+        // for that answer would keep shutdown from ever finishing.
+        result.is_ok()
     }
 
     /// Notify this pipeline of its activity.

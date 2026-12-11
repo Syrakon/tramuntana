@@ -93,6 +93,7 @@ use std::mem::replace;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use std::{process, thread};
 
 use accesskit::{ActionRequest, TreeId};
@@ -479,6 +480,12 @@ pub struct Constellation<STF, SWF> {
     /// Are we shutting down?
     shutting_down: bool,
 
+    /// When shutdown gives up waiting for pipelines that have not answered:
+    /// set once the embedder asks to exit. A pipeline whose event loop is
+    /// hung, or gone without a word, would otherwise keep the whole browser
+    /// from ever exiting.
+    shutdown_deadline: Option<Instant>,
+
     /// Have we seen any warnings? Hopefully always empty!
     /// The buffer contains `(thread_name, reason)` entries.
     handled_warnings: VecDeque<(Option<String>, String)>,
@@ -642,6 +649,10 @@ enum ExitPipelineMode {
 /// The number of warnings to include in each crash report.
 const WARNINGS_BUFFER_SIZE: usize = 32;
 
+/// How long shutdown waits for the pipelines to say they have exited before
+/// it takes those still silent as gone.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+
 impl<STF, SWF> Constellation<STF, SWF>
 where
     STF: ScriptThreadFactory,
@@ -769,6 +780,7 @@ where
                     #[cfg(feature = "webgpu")]
                     webrender_wgpu,
                     shutting_down: false,
+                    shutdown_deadline: None,
                     handled_warnings: VecDeque::new(),
                     random_pipeline_closure: random_pipeline_closure_probability.map(|probability| {
                         let rng = random_pipeline_closure_seed
@@ -1252,14 +1264,21 @@ where
         #[cfg(feature = "multiprocess")]
         self.process_manager.register(&mut sel);
 
-        let request = {
+        let request = 'select: {
             let oper = {
                 let _span = profile_traits::trace_span!("handle_request::select").entered();
-                sel.select()
+                match self.shutdown_deadline {
+                    Some(deadline) => sel.select_deadline(deadline).ok(),
+                    None => Some(sel.select()),
+                }
+            };
+            // Shutdown waited long enough for the pipelines left.
+            let Some(oper) = oper else {
+                break 'select None;
             };
             let index = oper.index();
 
-            match index {
+            Some(match index {
                 0 => oper
                     .recv(&self.namespace_receiver)
                     .expect("Unexpected script channel panic in constellation")
@@ -1283,12 +1302,13 @@ where
                     let _ = oper.recv(self.process_manager.receiver_at(process_index));
                     Ok(Request::RemoveProcess(process_index))
                 },
-            }
+            })
         };
 
         let request = match request {
-            Ok(request) => request,
-            Err(err) => return error!("Deserialization failed ({}).", err),
+            None => return self.give_up_on_pipelines(),
+            Some(Ok(request)) => request,
+            Some(Err(err)) => return error!("Deserialization failed ({}).", err),
         };
 
         match request {
@@ -3045,11 +3065,12 @@ where
     fn handle_exit(&mut self) {
         debug!("Handling exit.");
 
-        // TODO: add a timer, which forces shutdown if threads aren't responsive.
         if self.shutting_down {
             return;
         }
         self.shutting_down = true;
+        // Past this, the pipelines that have not answered are taken as gone.
+        self.shutdown_deadline = Some(Instant::now() + SHUTDOWN_GRACE);
 
         self.mem_profiler_chan.send(mem::ProfilerMsg::Exit);
 
@@ -3123,6 +3144,16 @@ where
                 DiscardBrowsingContext::Yes,
                 ExitPipelineMode::Normal,
             );
+        }
+    }
+
+    /// Shutdown has waited [`SHUTDOWN_GRACE`] for the pipelines left: take
+    /// them as gone, so that it can finish.
+    fn give_up_on_pipelines(&mut self) {
+        let left: Vec<PipelineId> = self.pipelines.keys().copied().collect();
+        for pipeline_id in left {
+            warn!("{pipeline_id}: No answer to exit within {SHUTDOWN_GRACE:?}; taken as exited");
+            self.handle_pipeline_exited(pipeline_id, PipelineExitSource::all());
         }
     }
 
