@@ -1,8 +1,128 @@
-<p>Servo crashed!</p>
+<!DOCTYPE html>
+<!--
+  Shown in place of a page whose script thread panicked. The parser fills in
+  `${lang}`, the locale's language, and `${details}`, the panic message and
+  backtrace, escaped. The page is loaded with every sandboxing flag set, so it
+  runs no script: reloading is a link to the page itself. The text is there in
+  Spanish and in English; `lang` picks which one shows.
+-->
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page crashed</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0a0f13;
+    --fg: #e4ebef;
+    --muted: #86919b;
+    --field: #121920;
+    --field-hover: #182028;
+    --border: #232c35;
+    --accent: #678379;
+    --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8f9;
+      --fg: #161c21;
+      --muted: #56616b;
+      --field: #ffffff;
+      --field-hover: #e9edf0;
+      --border: #d3d9de;
+    }
+  }
+  /* English unless the locale is Spanish. */
+  .es { display: none; }
+  html[lang|="es"] .es { display: inline; }
+  html[lang|="es"] .en { display: none; }
 
-<!-- NOTE: unlike in Firefox and Chrome, this reloads POST as GET -->
-<!-- see whatwg/html#6600 + whatwg/html#3215 -->
-<button onclick="location.reload()">Reload</button>
-
-<pre><plaintext>
-${details}
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+    padding: 5rem 1.5rem 4rem;
+  }
+  .page { width: min(40rem, 100%); margin: 0 auto; }
+  .mark {
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: 0 0 1.25rem;
+    border-radius: 0.9rem;
+    background: var(--field);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-size: 1.4rem;
+    font-weight: 600;
+    line-height: 2.6rem;
+    text-align: center;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 0.35rem; }
+  p { font-size: 0.92rem; line-height: 1.55; margin: 0 0 1rem; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; margin: 1.5rem 0 0.5rem; }
+  .button {
+    display: inline-block;
+    padding: 0.55rem 1.1rem;
+    font-size: 0.9rem;
+    color: var(--on-accent);
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 0.9rem;
+    text-decoration: none;
+  }
+  .button:hover { filter: brightness(1.1); }
+  .note { font-size: 0.82rem; }
+  details {
+    margin-top: 2rem;
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+  }
+  summary {
+    font-size: 0.85rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  pre {
+    margin: 0.8rem 0 0;
+    padding: 0.8rem 0.9rem;
+    max-height: 24rem;
+    overflow: auto;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--fg);
+    background: var(--field);
+    border: 1px solid var(--border);
+    border-radius: 0.9rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <div class="mark">!</div>
+    <h1><span class="es">La página ha fallado</span><span class="en">This page crashed</span></h1>
+    <p>
+      <span class="es">El motor que la mostraba se ha detenido por un error interno. No es culpa tuya; recargarla suele bastar.</span>
+      <span class="en">The engine showing it stopped on an internal error. It is not something you did; reloading usually fixes it.</span>
+    </p>
+    <div class="row">
+      <a class="button" href=""><span class="es">Recargar</span><span class="en">Reload</span></a>
+    </div>
+    <!-- Unlike Firefox and Chrome, this reloads a POST as a GET:
+         see whatwg/html#6600 and whatwg/html#3215. -->
+    <p class="note">
+      <span class="es">Si llegaste aquí enviando un formulario, al recargar no se volverá a enviar.</span>
+      <span class="en">If you got here by sending a form, reloading will not send it again.</span>
+    </p>
+    <details>
+      <summary><span class="es">Detalles técnicos</span><span class="en">Technical details</span></summary>
+      <pre>${details}</pre>
+    </details>
+  </div>
+</body>
+</html>

@@ -1550,8 +1550,24 @@ impl ParserContext {
                     page.replace("${reason}", &reason)
                 },
                 NetworkError::Crash(details) => {
-                    let page = resources::read_string(Resource::CrashHTML);
-                    page.replace("${details}", &details)
+                    // The panic message can carry text from the page, so it
+                    // goes in escaped. The language is the locale's, as
+                    // `navigator.language` reports it.
+                    let locale = &net_traits::get_current_locale().0;
+                    let lang = locale.split(['-', '_']).next().unwrap_or("en");
+                    let title = if lang.eq_ignore_ascii_case("es") {
+                        "La página ha fallado"
+                    } else {
+                        "Page crashed"
+                    };
+                    let details = details
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;");
+                    resources::read_string(Resource::CrashHTML)
+                        .replace("<title>Page crashed</title>", &format!("<title>{title}</title>"))
+                        .replace("${lang}", lang)
+                        .replace("${details}", &details)
                 },
                 NetworkError::UnsupportedScheme |
                 NetworkError::CorsGeneral |

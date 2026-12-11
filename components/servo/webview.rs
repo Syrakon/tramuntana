@@ -561,6 +561,15 @@ impl WebView {
             .send(EmbedderToConstellationMessage::Reload(self.id()))
     }
 
+    /// Replace the page with the crash page, as if its script had panicked
+    /// with `reason`. For checking the crash page and what follows it; the
+    /// embedder is told of the panic as it would be of a real one.
+    pub fn simulate_crash(&self, reason: String) {
+        self.servo()
+            .constellation_proxy()
+            .send(EmbedderToConstellationMessage::SimulateCrash(self.id(), reason))
+    }
+
     /// Whether or not this [`WebView`] can go backward in its navigation history.
     ///
     /// This is `false` if the currently active page is the oldest entry in the

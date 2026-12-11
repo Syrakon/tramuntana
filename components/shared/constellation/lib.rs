@@ -74,6 +74,9 @@ pub enum EmbedderToConstellationMessage {
     WebDriverCommand(WebDriverCommandMsg),
     /// Reload a top-level browsing context.
     Reload(WebViewId),
+    /// Treat the page of a top-level browsing context as if its script had
+    /// panicked, so the crash page can be seen without a real crash.
+    SimulateCrash(WebViewId, String),
     /// A log entry, with the top-level browsing context id and thread name
     LogEntry(Option<ScriptEventLoopId>, Option<String>, LogEntry),
     /// Create a new top level browsing context.
