@@ -16,6 +16,7 @@ use style::computed_values::position::T as Position;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style::values::specified::align::AlignFlags;
+use style::Zero;
 use style_traits::CSSPixel;
 
 use crate::context::LayoutContext;
@@ -28,7 +29,9 @@ use crate::fragment_tree::{
 };
 use crate::geom::LogicalSides1D;
 use crate::positioned::{PositioningContext, relative_adjustement};
-use crate::sizing::{ComputeInlineContentSizes, InlineContentSizesResult, SizeConstraint};
+use crate::sizing::{
+    ComputeInlineContentSizes, ContentSizes, InlineContentSizesResult, SizeConstraint,
+};
 use crate::traversal::ElementDamageSet;
 use crate::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
 
@@ -100,6 +103,17 @@ impl LayoutBoxBase {
         constraint_space: &ConstraintSpace,
         layout_box: &impl ComputeInlineContentSizes,
     ) -> InlineContentSizesResult {
+        // A size container has inline-size containment, both for `inline-size` and for
+        // `size`: its intrinsic inline sizes are those of an empty box, so that the size
+        // container queries see does not depend on what those queries style.
+        // <https://drafts.csswg.org/css-contain-2/#containment-inline-size>
+        if self.style.get_box().container_type.is_size_container_type() {
+            return InlineContentSizesResult {
+                sizes: ContentSizes::zero(),
+                depends_on_block_constraints: false,
+            };
+        }
+
         let mut cache = self.cached_inline_content_size.borrow_mut();
         if let Some(cached_inline_content_size) = cache.as_ref() {
             let (previous_cb_block_size, result) = **cached_inline_content_size;

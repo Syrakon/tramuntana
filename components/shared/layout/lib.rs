@@ -96,6 +96,11 @@ pub trait GenericLayoutDataTrait: Any + MallocSizeOfTrait + Send + Sync + 'stati
     /// Get the text rendered by this node, if it is a `CharacterData` node and produces
     /// a `TextRun` in the box tree.
     fn rendered_text(&self, range: RangeAny<Utf32CodeUnits>) -> Option<String>;
+
+    /// The size of the content box of this node's primary box as of the last layout, for
+    /// container size queries, in each physical axis where its `container-type` gives it
+    /// size containment. `None` in an axis without it, or when there is no box yet.
+    fn query_container_size(&self) -> euclid::default::Size2D<Option<Au>>;
 }
 
 pub trait LayoutDataTrait: GenericLayoutDataTrait + Default {}

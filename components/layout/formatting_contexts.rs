@@ -12,6 +12,8 @@ use style::context::SharedStyleContext;
 use style::logical_geometry::Direction;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
+use style::values::computed::ContainerType;
+use style::Zero;
 
 use crate::context::LayoutContext;
 use crate::dom::WeakLayoutBox;
@@ -520,7 +522,7 @@ impl IndependentFormattingContext {
             required = ?containing_block_for_children.size,
         );
         let mut child_positioning_context = PositioningContext::default();
-        let result = self.layout_without_caching(
+        let mut result = self.layout_without_caching(
             layout_context,
             &mut child_positioning_context,
             containing_block_for_children,
@@ -528,6 +530,18 @@ impl IndependentFormattingContext {
             preferred_aspect_ratio,
             lazy_block_size,
         );
+        // `container-type: size` adds block-size containment: an auto block size is
+        // that of an empty box. Flex and grid containers still use their content
+        // internally to place their items in that case.
+        // <https://drafts.csswg.org/css-contain-2/#containment-size>
+        if self
+            .style()
+            .get_box()
+            .container_type
+            .contains(ContainerType::SIZE)
+        {
+            result.content_block_size = Au::zero();
+        }
         self.base.cache_independent_formatting_context_layout(
             containing_block_for_children,
             &child_positioning_context,

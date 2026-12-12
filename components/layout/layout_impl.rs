@@ -249,6 +249,12 @@ pub struct LayoutThread {
     /// list, and hands them back once it knows the frame's real paint time.
     pending_container_timing_records: RefCell<Vec<ContainerTimingRecord>>,
 
+    /// The size each size container had at the end of the last layout, as container
+    /// queries see it. Styling reads container sizes from the fragments of the previous
+    /// layout, so a container whose size differs after a layout has descendants styled
+    /// against a stale size, and is styled and laid out again.
+    container_sizes: RefCell<FxHashMap<OpaqueNode, euclid::default::Size2D<Option<Au>>>>,
+
     /// Whether accessibility is active for this Layout.
     accessibility_active: Cell<bool>,
 
@@ -939,6 +945,7 @@ impl LayoutThread {
             previously_highlighted_dom_node: Cell::new(None),
             paint_timing_handler: Default::default(),
             pending_container_timing_records: Default::default(),
+            container_sizes: Default::default(),
             user_stylesheets: config.user_stylesheets,
             accessibility_active: Cell::new(false),
             accessibility_tree: Default::default(),
@@ -1167,15 +1174,50 @@ impl LayoutThread {
                 .map(|accessibility| std::mem::take(&mut accessibility.damage)),
         );
 
-        let (mut reflow_phases_run, iframe_sizes, changed_web_fonts) = self
+        let (mut reflow_phases_run, mut iframe_sizes, changed_web_fonts) = self
             .restyle_and_build_trees(
                 &mut reflow_request,
                 document,
                 root_element,
+                None,
                 &image_resolver,
                 accessibility_damage.as_mut(),
             );
         phase_log::mark("restyle_end");
+
+        // Container queries: styling saw the container sizes of the previous layout.
+        // When a layout changes them, style the descendants of those containers again
+        // and lay out once more, in this same reflow so no frame shows the stale
+        // styles. Size containment keeps this from feeding back on itself; the cap is
+        // for the cases Servo does not contain yet.
+        if reflow_phases_run.contains(ReflowPhasesRun::RanLayout) &&
+            (self.stylist.has_container_queries() || !self.container_sizes.borrow().is_empty())
+        {
+            let dangerous_root_element = unsafe { root_element.dangerous_style_element() };
+            for _ in 0..MAX_CONTAINER_QUERY_PASSES {
+                if !self.restyle_resized_containers(dangerous_root_element) {
+                    break;
+                }
+                if let Some(restyle) = reflow_request.restyle.as_mut() {
+                    restyle.stylesheets_changed = false;
+                }
+                // No stylesheet changes in this pass, so no web font set changes.
+                let (phases, sizes, _) = self.restyle_and_build_trees(
+                    &mut reflow_request,
+                    document,
+                    root_element,
+                    Some(dangerous_root_element),
+                    &image_resolver,
+                    accessibility_damage.as_mut(),
+                );
+                reflow_phases_run.insert(phases);
+                iframe_sizes.extend(sizes);
+                if !phases.contains(ReflowPhasesRun::RanLayout) {
+                    break;
+                }
+            }
+            phase_log::mark("container_queries");
+        }
 
         if self.build_stacking_context_tree_for_reflow(&reflow_request) {
             reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
@@ -1247,6 +1289,62 @@ impl LayoutThread {
                 &mut *self.pending_container_timing_records.borrow_mut(),
             ),
         })
+    }
+
+    /// Record the size every size container has after the layout just done, and mark
+    /// for restyling the subtree of each one whose size differs from the one its
+    /// descendants were styled against. Returns whether any was marked.
+    fn restyle_resized_containers(&self, root: ServoDangerousStyleElement<'_>) -> bool {
+        let previous = std::mem::take(&mut *self.container_sizes.borrow_mut());
+        let mut sizes = FxHashMap::default();
+        let mut resized = Vec::new();
+        let mut stack = vec![root];
+        while let Some(element) = stack.pop() {
+            {
+                let Some(data) = element.borrow_data() else {
+                    continue;
+                };
+                let Some(style) = data.styles.get_primary() else {
+                    continue;
+                };
+                let display = style.get_box().display;
+                if display.is_none() {
+                    continue;
+                }
+                if style.get_box().container_type.is_size_container_type() {
+                    let node = element.as_node().opaque();
+                    let size = element.query_container_size(&display);
+                    if previous.get(&node).copied().unwrap_or_default() != size {
+                        resized.push(element);
+                    }
+                    sizes.insert(node, size);
+                }
+            }
+            stack.extend(
+                element
+                    .traversal_children()
+                    .filter_map(|child| child.as_element()),
+            );
+        }
+        *self.container_sizes.borrow_mut() = sizes;
+
+        for container in &resized {
+            if let Some(mut data) = container.mutate_data() {
+                data.hint.insert(RestyleHint::restyle_subtree());
+            }
+            let mut ancestor = container.traversal_parent();
+            while let Some(element) = ancestor {
+                if element.has_dirty_descendants() {
+                    break;
+                }
+                // SAFETY: layout owns the DOM for the length of the reflow and no style
+                // traversal is running at this point, so nothing else reads or writes
+                // these flags; this is what the traversal itself does to its ancestors.
+                unsafe { element.set_dirty_descendants() };
+                ancestor = element.traversal_parent();
+            }
+        }
+        !resized.is_empty()
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -1325,6 +1423,7 @@ impl LayoutThread {
         reflow_request: &mut ReflowRequest,
         document: ServoDangerousStyleDocument<'_>,
         root_element: ServoLayoutElement<'dom>,
+        dirty_root_override: Option<ServoDangerousStyleElement<'dom>>,
         image_resolver: &Arc<ImageResolver>,
         mut accessibility_damage: Option<&mut AccessibilityDamageMap<'dom>>,
     ) -> (ReflowPhasesRun, IFrameSizes, WebFontSetDifference) {
@@ -1408,12 +1507,12 @@ impl LayoutThread {
         {
             let _span = profile_traits::trace_span!("Styling").entered();
 
-            let original_dirty_root = unsafe {
+            let original_dirty_root = dirty_root_override.unwrap_or_else(|| unsafe {
                 ServoLayoutNode::new(&restyle.dirty_root.unwrap())
                     .as_element()
                     .unwrap()
                     .dangerous_style_element()
-            };
+            });
 
             recalc_style_traversal = RecalcStyle::new(&layout_context);
             let token = {
@@ -2101,6 +2200,11 @@ impl Debug for LayoutFontMetricsProvider {
         f.debug_tuple("LayoutFontMetricsProvider").finish()
     }
 }
+
+/// How many times one reflow styles and lays out again for containers whose size
+/// changed. With size containment one pass settles; more only happen where Servo
+/// does not contain yet and a container's size depends on its content.
+const MAX_CONTAINER_QUERY_PASSES: usize = 2;
 
 struct SnapshotSetter<'dom> {
     elements_with_snapshot: Vec<ServoLayoutElement<'dom>>,

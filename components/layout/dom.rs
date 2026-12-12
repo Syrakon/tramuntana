@@ -17,6 +17,8 @@ use smallvec::SmallVec;
 use style::context::SharedStyleContext;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
+use app_units::Au;
+use style::values::computed::ContainerType;
 use style::values::specified::box_::DisplayOutside as StyloDisplayOutside;
 use web_atoms::{local_name, ns};
 
@@ -301,6 +303,42 @@ impl GenericLayoutDataTrait for DOMLayoutData {
         } else {
             false
         }
+    }
+
+    fn query_container_size(&self) -> euclid::default::Size2D<Option<Au>> {
+        let unknown = euclid::default::Size2D::new(None, None);
+        // Styling reads this while layout is not running, but a box being torn down
+        // for this very node must not turn a query into a panic.
+        let Ok(inner) = self.0.try_borrow() else {
+            return unknown;
+        };
+        let Ok(self_box) = inner.self_box.try_borrow() else {
+            return unknown;
+        };
+        let Some(layout_box) = &*self_box else {
+            return unknown;
+        };
+        layout_box
+            .with_base(|base| {
+                let fragments = base.fragments();
+                let Some(Fragment::Box(fragment) | Fragment::Float(fragment)) = fragments.first()
+                else {
+                    return unknown;
+                };
+                let style = fragment.style();
+                let container_type = style.get_box().container_type;
+                if !container_type.is_size_container_type() {
+                    return unknown;
+                }
+                let size = fragment.content_rect().size;
+                let horizontal = style.writing_mode.is_horizontal();
+                let both = container_type.contains(ContainerType::SIZE);
+                euclid::default::Size2D::new(
+                    (both || horizontal).then_some(size.width),
+                    (both || !horizontal).then_some(size.height),
+                )
+            })
+            .unwrap_or(unknown)
     }
 
     fn set_element_selection(&self, selected: bool) -> bool {

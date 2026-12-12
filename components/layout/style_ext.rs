@@ -745,7 +745,14 @@ impl ComputedValuesExt for ComputedValues {
             return true;
         }
 
-        // TODO: We need to handle CSS Contain here.
+        // A size container establishes an independent formatting context, so that its
+        // size can be known without looking at its contents.
+        // <https://drafts.csswg.org/css-conditional-5/#container-type>
+        if self.get_box().container_type.is_size_container_type() {
+            return true;
+        }
+
+        // TODO: We need to handle the `contain` property here.
         false
     }
 
