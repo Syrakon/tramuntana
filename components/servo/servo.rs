@@ -1491,11 +1491,34 @@ pub fn run_content_process(token: String) {
 
             // Shut down the `FetchThread` if it had been started in the course of execution.
             FetchThread::exit();
+
+            // `_js_engine_setup` is not dropped: that waits for every script runtime of the
+            // process to be destroyed, and one that content leaked never is.
+            end_content_process();
         },
         UnprivilegedContent::ServiceWorker(content) => {
             content.start::<ServiceWorkerManager>();
         },
     }
+}
+
+/// End this process at once, without running the destructors of C++ statics: SpiderMonkey's
+/// threads are still there, and its statics cannot be destroyed under them.
+#[cfg_attr(unix, expect(unsafe_code))]
+fn end_content_process() -> ! {
+    use std::io::Write;
+    if let Err(error) = std::io::stdout().flush() {
+        log::warn!("Could not flush the output of a content process: {error}");
+    }
+    // SAFETY: `_exit` takes no pointers and has no precondition. It does not return nor run
+    // any more code of this process, so nothing can see the state the threads are left in.
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(0)
+    }
+    // On Windows the other threads are ended before any destructor runs.
+    #[cfg(not(unix))]
+    std::process::exit(0)
 }
 
 #[cfg(all(
