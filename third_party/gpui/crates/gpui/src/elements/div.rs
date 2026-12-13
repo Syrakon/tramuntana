@@ -17,7 +17,7 @@
 
 use crate::PinchEvent;
 use crate::{
-    AccessRole, AccessSpec, Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, Bounds,
+    AccessRole, AccessSpec, Action, AnyDrag, AnyElement, AnyTooltip, TooltipSide, AnyView, App, Bounds,
     ClickEvent, DispatchPhase,
     Display, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext, KeyDownEvent,
@@ -623,7 +623,7 @@ impl Interactivity {
         self.tooltip_builder = Some(TooltipBuilder {
             build: Rc::new(build_tooltip),
             hoverable: false,
-            anchored: false,
+            anchor: None,
         });
     }
 
@@ -636,6 +636,18 @@ impl Interactivity {
     ) where
         Self: Sized,
     {
+        self.anchored_tooltip_on(TooltipSide::Below, build_tooltip);
+    }
+
+    /// Like [`Interactivity::anchored_tooltip`], on the given `side` of this element.
+    /// The imperative API equivalent to [`StatefulInteractiveElement::anchored_tooltip_on`].
+    pub fn anchored_tooltip_on(
+        &mut self,
+        side: TooltipSide,
+        build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) where
+        Self: Sized,
+    {
         debug_assert!(
             self.tooltip_builder.is_none(),
             "calling tooltip more than once on the same element is not supported"
@@ -643,7 +655,7 @@ impl Interactivity {
         self.tooltip_builder = Some(TooltipBuilder {
             build: Rc::new(build_tooltip),
             hoverable: false,
-            anchored: true,
+            anchor: Some(side),
         });
     }
 
@@ -663,7 +675,7 @@ impl Interactivity {
         self.tooltip_builder = Some(TooltipBuilder {
             build: Rc::new(build_tooltip),
             hoverable: true,
-            anchored: false,
+            anchor: None,
         });
     }
 
@@ -1385,6 +1397,20 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Like [`StatefulInteractiveElement::anchored_tooltip`], on the given `side` of this element.
+    /// The fluent API equivalent to [`Interactivity::anchored_tooltip_on`].
+    fn anchored_tooltip_on(
+        mut self,
+        side: TooltipSide,
+        build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().anchored_tooltip_on(side, build_tooltip);
+        self
+    }
+
     /// Use the given callback to construct a new tooltip view when the mouse hovers over this element.
     /// The tooltip itself is also hoverable and won't disappear when the user moves the mouse into
     /// the tooltip. The fluent API equivalent to [`Interactivity::hoverable_tooltip`].
@@ -1427,8 +1453,8 @@ type CanDropPredicate = Box<dyn Fn(&dyn Any, &mut Window, &mut App) -> bool + 's
 pub(crate) struct TooltipBuilder {
     build: Rc<dyn Fn(&mut Window, &mut App) -> AnyView + 'static>,
     hoverable: bool,
-    /// Whether the tooltip is placed against the element instead of at the mouse.
-    anchored: bool,
+    /// The side of the element the tooltip is placed against, instead of at the mouse.
+    anchor: Option<TooltipSide>,
 }
 
 pub(crate) type KeyDownListener =
@@ -2637,7 +2663,7 @@ impl Interactivity {
                     .clone();
 
                 let tooltip_is_hoverable = tooltip_builder.hoverable;
-                let anchor = tooltip_builder.anchored.then_some(hitbox.bounds);
+                let anchor = tooltip_builder.anchor.map(|side| (hitbox.bounds, side));
                 let build_tooltip = Rc::new(move |window: &mut Window, cx: &mut App| {
                     Some(TooltipBuild {
                         view: (tooltip_builder.build)(window, cx),
@@ -3055,8 +3081,9 @@ pub(crate) fn set_tooltip_on_window(
 pub(crate) struct TooltipBuild {
     pub(crate) view: AnyView,
     pub(crate) is_hoverable: bool,
-    /// The bounds of the element the tooltip is placed against, if it is not placed at the mouse.
-    pub(crate) anchor: Option<Bounds<Pixels>>,
+    /// The bounds of the element the tooltip is placed against, and the side of it, if it is not
+    /// placed at the mouse.
+    pub(crate) anchor: Option<(Bounds<Pixels>, TooltipSide)>,
 }
 
 pub(crate) fn register_tooltip_mouse_handlers(

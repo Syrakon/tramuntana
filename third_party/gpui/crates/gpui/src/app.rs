@@ -2654,6 +2654,21 @@ pub struct AnyDrag {
     pub cursor_style: Option<CursorStyle>,
 }
 
+/// The side of an element a tooltip placed against it goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TooltipSide {
+    /// Below the element, or above it when there is no room below. The tooltip is offered the
+    /// width of the element.
+    #[default]
+    Below,
+    /// To the right of the element, or to its left when there is no room on the right. The
+    /// tooltip takes the width it needs.
+    Right,
+    /// To the left of the element, or to its right when there is no room on the left. The
+    /// tooltip takes the width it needs.
+    Left,
+}
+
 /// Contains state associated with a tooltip. You'll only need this struct if you're implementing
 /// tooltip behavior on a custom element. Otherwise, use [Div::tooltip](crate::Interactivity::tooltip).
 #[derive(Clone)]
@@ -2664,9 +2679,9 @@ pub struct AnyTooltip {
     /// The absolute position of the mouse when the tooltip was deployed.
     pub mouse_position: Point<Pixels>,
 
-    /// The bounds of the element the tooltip is placed against: below it, or above it when
-    /// there is no room below. `None` places the tooltip at the mouse.
-    pub anchor: Option<Bounds<Pixels>>,
+    /// The bounds of the element the tooltip is placed against, and the side of it the tooltip
+    /// goes on. `None` places the tooltip at the mouse.
+    pub anchor: Option<(Bounds<Pixels>, TooltipSide)>,
 
     /// Given the bounds of the tooltip, checks whether the tooltip should still be visible and
     /// updates its state accordingly. This is needed atop the hovered element's mouse move handler

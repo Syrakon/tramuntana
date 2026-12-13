@@ -1,7 +1,7 @@
 #[cfg(any(feature = "inspector", debug_assertions))]
 use crate::Inspector;
 use crate::{
-    Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+    Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, TooltipSide, AnyView, App, AppContext, Arena, Asset,
     AccessNode, AccessNodeId, AccessSpec, AccessUpdate, AsyncWindowContext, AvailableSpace,
     Background, BorderStyle, Bounds, BoxShadow, Capslock,
     Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
@@ -2711,14 +2711,15 @@ impl Window {
             };
             let mut element = tooltip_request.tooltip.view.clone().into_any();
             let mouse_position = tooltip_request.tooltip.mouse_position;
-            // A tooltip placed against an element is offered the width of that element, so one
-            // sized to fill it lines up with it; a tooltip at the mouse takes the size it needs.
+            // A tooltip placed below an element is offered the width of that element, so one
+            // sized to fill it lines up with it; one beside it, or at the mouse, takes the size
+            // it needs.
             let available_space = match tooltip_request.tooltip.anchor {
-                Some(anchor) => Size {
+                Some((anchor, TooltipSide::Below)) => Size {
                     width: AvailableSpace::Definite(anchor.size.width),
                     height: AvailableSpace::MinContent,
                 },
-                None => AvailableSpace::min_size(),
+                Some(_) | None => AvailableSpace::min_size(),
             };
             let tooltip_size = element.layout_as_root(available_space, self, cx);
 
@@ -2727,7 +2728,9 @@ impl Window {
                 size: self.viewport_size(),
             };
             let tooltip_bounds = match tooltip_request.tooltip.anchor {
-                Some(anchor) => anchored_tooltip_bounds(anchor, tooltip_size, window_bounds),
+                Some((anchor, side)) => {
+                    anchored_tooltip_bounds(anchor, side, tooltip_size, window_bounds)
+                }
                 None => mouse_tooltip_bounds(mouse_position, tooltip_size, window_bounds),
             };
 
@@ -4420,6 +4423,13 @@ impl Window {
             }
             PlatformInput::MouseExited(mouse_exited) => {
                 self.modifiers = mouse_exited.modifiers;
+                // With no button held, the pointer has truly left: place it outside the window,
+                // so nothing stays hovered and tooltips hide. During a drag the last position is
+                // kept, since the drag may still come back or end there.
+                if mouse_exited.pressed_button.is_none() {
+                    self.mouse_position = point(px(-1.0e6), px(-1.0e6));
+                    self.refresh();
+                }
                 PlatformInput::MouseExited(mouse_exited)
             }
             PlatformInput::ModifiersChanged(modifiers_changed) => {
@@ -6097,9 +6107,32 @@ const ANCHORED_TOOLTIP_GAP: Pixels = px(4.);
 /// rather than cut by it.
 fn anchored_tooltip_bounds(
     anchor: Bounds<Pixels>,
+    side: TooltipSide,
     tooltip_size: Size<Pixels>,
     window_bounds: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
+    if side != TooltipSide::Below {
+        // Beside the element, its top lined up with the element's; on the other side when there
+        // is no room on this one, and kept inside the window.
+        let right = anchor.right() + ANCHORED_TOOLTIP_GAP;
+        let left = anchor.left() - ANCHORED_TOOLTIP_GAP - tooltip_size.width;
+        let fits_right = right + tooltip_size.width <= window_bounds.right();
+        let fits_left = left >= window_bounds.left();
+        let x = match side {
+            TooltipSide::Right if fits_right || !fits_left => right,
+            TooltipSide::Left if !fits_left && fits_right => right,
+            _ => left,
+        };
+        let x = cmp::max(
+            window_bounds.left(),
+            cmp::min(x, window_bounds.right() - tooltip_size.width),
+        );
+        let y = cmp::max(
+            window_bounds.top(),
+            cmp::min(anchor.top(), window_bounds.bottom() - tooltip_size.height),
+        );
+        return Bounds::new(point(x, y), tooltip_size);
+    }
     let mut origin = point(anchor.left(), anchor.bottom() + ANCHORED_TOOLTIP_GAP);
     if origin.y + tooltip_size.height > window_bounds.bottom() {
         let above = anchor.top() - ANCHORED_TOOLTIP_GAP - tooltip_size.height;
