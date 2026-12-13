@@ -549,6 +549,16 @@ pub async fn main_fetch(
     });
     request.referrer = referrer_url.map_or(Referrer::NoReferrer, Referrer::ReferrerUrl);
 
+    // The embedder's request filter may send the request to another URL: an address
+    // with its tracking parameters taken out, or one upgraded to HTTPS. Before HSTS,
+    // so that a host upgraded here still gets the rules HSTS has for it.
+    if let Some(request_filter) = context.request_filter.as_ref() {
+        let current_url = request.current_url();
+        if let Some(url) = request_filter.rewrite(&FilteredRequest::new(request, &current_url)) {
+            *request.current_url_mut() = url;
+        }
+    }
+
     // Step 10.
     context
         .state

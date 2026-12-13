@@ -98,6 +98,20 @@ fn document_url_of(request: &Request) -> Option<ServoUrl> {
 /// redirect hop, so they must not block and must not call back into the embedder.
 pub trait RequestFilter: Send + Sync {
     fn filter(&self, request: &FilteredRequest<'_>) -> FilterVerdict;
+
+    /// The URL to fetch in place of `request.url`, or `None` to fetch it as it is.
+    /// Asked before HSTS and before [`Self::filter`], once per request and once more
+    /// per redirect hop. The request goes on at the new URL as if it had been made
+    /// there, the way an HSTS upgrade does: a navigation's document has that URL.
+    fn rewrite(&self, _request: &FilteredRequest<'_>) -> Option<ServoUrl> {
+        None
+    }
+
+    /// Whether HTTP requests tell the server, with `Sec-GPC: 1`, that the user does
+    /// not want their data sold or shared (Global Privacy Control).
+    fn global_privacy_control(&self) -> bool {
+        false
+    }
 }
 
 /// The filter a [`crate::fetch::methods::FetchContext`] carries, if any.

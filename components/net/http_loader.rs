@@ -1514,6 +1514,17 @@ async fn http_network_or_cache_fetch(
             .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
     }
 
+    // Global Privacy Control, when the embedder's request filter asks for it.
+    if context
+        .request_filter
+        .as_ref()
+        .is_some_and(|request_filter| request_filter.global_privacy_control())
+    {
+        http_request
+            .headers
+            .insert("Sec-GPC", HeaderValue::from_static("1"));
+    }
+
     // A reload that bypasses the cache fetches everything the page asks for
     // again, as if each request had been made with cache mode "reload".
     if http_request.cache_mode == CacheMode::Default &&

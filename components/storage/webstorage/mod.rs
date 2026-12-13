@@ -664,9 +664,15 @@ impl WebStorageManager {
                             .get_origin_location(&origin)
                             .expect("Should always be able to get origin location.");
 
-                        if let Err(error) = std::fs::remove_dir_all(&origin_location) {
-                            warn!("Failed to delete origin location: {:?}", error);
-                            self.local_storage_origins.ensure_origin_descriptor(&origin);
+                        match std::fs::remove_dir_all(&origin_location) {
+                            Ok(()) => {},
+                            // An origin that never wrote anything has no directory:
+                            // there is nothing left to delete, so it is cleared.
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                            Err(error) => {
+                                warn!("Failed to delete origin location: {:?}", error);
+                                self.local_storage_origins.ensure_origin_descriptor(&origin);
+                            },
                         }
                     }
 
