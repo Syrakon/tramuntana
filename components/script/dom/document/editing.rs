@@ -34,8 +34,9 @@ use crate::dom::text_control::TextControlElement;
 use crate::dom::text_input::{InputEventType, IsComposing};
 use crate::dom::types::{
     ClipboardEvent, DataTransfer, Event, EventTarget, HTMLInputElement, HTMLTextAreaElement,
-    MouseEvent, UIEvent,
+    MouseEvent, Text, UIEvent,
 };
+use crate::dom::iterators::ShadowIncluding;
 use crate::dom::{Document, Node, NodeTraits};
 use crate::drag::document_selection_drag::{
     DocumentSelectionDragHandler, adjust_anchor_for_user_select,
@@ -478,10 +479,26 @@ impl Document {
         // When the hit test cannot find a suitable DOM position for selection, just
         // use the first offset within the target node of the `mousedown` event. This
         // is a reasonable place to start the selection from.
+        //
+        // In an editing host, the hit test only finds no position when the click is
+        // below the last line of text (or there is no text at all), and there the
+        // caret belongs at the end of the text, as in a `<textarea>`.
         let boundary = hit_test_result
             .dom_position_for_selection
             .clone()
-            .unwrap_or_else(|| RootedSelectionBoundary::start_of(&hit_test_result.node));
+            .unwrap_or_else(|| {
+                let node = &hit_test_result.node;
+                if !node.is_editable_or_editing_host() {
+                    return RootedSelectionBoundary::start_of(node);
+                }
+                node.traverse_preorder(ShadowIncluding::No)
+                    .filter(|descendant| descendant.is::<Text>())
+                    .last()
+                    .map_or_else(
+                        || RootedSelectionBoundary::end_of(node),
+                        |text| RootedSelectionBoundary::end_of(&text),
+                    )
+            });
         let Some((boundary, user_select_contain_node)) =
             adjust_anchor_for_user_select(cx, boundary)
         else {
