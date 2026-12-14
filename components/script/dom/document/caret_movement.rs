@@ -21,8 +21,10 @@ use app_units::Au;
 use html5ever::local_name;
 use js::context::{JSContext, NoGC};
 use script_bindings::codegen::GenericBindings::DocumentBinding::DocumentMethods;
+use script_bindings::codegen::GenericBindings::ElementBinding::ScrollLogicalPosition;
 use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
 use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
+use script_bindings::codegen::GenericBindings::WindowBinding::ScrollBehavior;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
 use servo_base::text::{RangeAny, Utf16CodeUnits};
@@ -38,6 +40,7 @@ use crate::dom::html::htmlbrelement::HTMLBRElement;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::range::abstractrange::bp_position;
+use crate::dom::scrolling_box::{ScrollAxisState, ScrollRequirement};
 use crate::dom::selection::Selection;
 use crate::dom::text::Text;
 
@@ -414,6 +417,7 @@ impl Document {
                 EditingDirection::Backward => selection.start_boundary(cx),
             };
             let _ = selection.Collapse(cx, Some(&node), offset);
+            bring_caret_into_view(cx, &node, offset);
             return true;
         }
 
@@ -438,6 +442,7 @@ impl Document {
 
         let stop = &host_text.stops[to];
         set_focus(cx, &selection, &stop.node, stop.offset, modify_selection);
+        bring_caret_into_view(cx, &stop.node, stop.offset);
         true
     }
 }
@@ -587,4 +592,37 @@ fn set_focus(
         ModifySelection::Yes => selection.Extend(cx, node, offset),
         ModifySelection::No => selection.Collapse(cx, Some(node), offset),
     };
+}
+
+/// Scroll what holds the caret, from the innermost scrolling box out to the viewport,
+/// just as far as it takes for the caret to be seen, as other browsers do when it moves.
+fn bring_caret_into_view(cx: &mut JSContext, node: &Node, offset: u32) {
+    let element = match node.downcast::<Element>() {
+        Some(element) => DomRoot::from_ref(element),
+        None => match node.GetParentElement() {
+            Some(element) => element,
+            None => return,
+        },
+    };
+    // The rect is taken as relative to the content box of the element.
+    let rect = caret_rect(node, offset).map(|rect| {
+        let origin = element
+            .upcast::<Node>()
+            .content_box()
+            .unwrap_or_default()
+            .origin;
+        rect.translate(-origin.to_vector())
+    });
+    let nearest = ScrollAxisState {
+        position: ScrollLogicalPosition::Nearest,
+        requirement: ScrollRequirement::IfNotVisible,
+    };
+    element.scroll_into_view_with_options(
+        cx,
+        ScrollBehavior::Instant,
+        nearest,
+        nearest,
+        None,
+        rect,
+    );
 }
