@@ -398,8 +398,10 @@ impl Document {
         // This function does not do any checks for whether or not we are actually inside an
         // editing host, since those checks are performed by exec_command_for_command_id either way.
         let (command, argument) = match editing_action {
+            EditingAction::MoveCursor(direction, motion, modify_selection) => {
+                return self.move_caret_in_editing_host(cx, *direction, *motion, *modify_selection);
+            },
             // TODO: composition should be supported once editing hosts have selection support
-            EditingAction::MoveCursor(..) |
             EditingAction::StartComposition |
             EditingAction::EndComposition(..) |
             // TODO: editing hosts keep no history of what the user changed.
@@ -992,6 +994,44 @@ pub(crate) fn editing_action_from_keyboard_event(
                 update_selection,
             ))
         })
+        .shortcut(CMD_OR_CONTROL, Key::Named(NamedKey::Home), || {
+            Some(EditingAction::MoveCursor(
+                EditingDirection::Backward,
+                EditingMotion::DocumentStartOrEnd,
+                update_selection,
+            ))
+        })
+        .shortcut(CMD_OR_CONTROL, Key::Named(NamedKey::End), || {
+            Some(EditingAction::MoveCursor(
+                EditingDirection::Forward,
+                EditingMotion::DocumentStartOrEnd,
+                update_selection,
+            ))
+        })
+        .optional_shortcut(
+            cfg!(target_os = "macos"),
+            Modifiers::META,
+            Key::Named(NamedKey::ArrowUp),
+            || {
+                Some(EditingAction::MoveCursor(
+                    EditingDirection::Backward,
+                    EditingMotion::DocumentStartOrEnd,
+                    update_selection,
+                ))
+            },
+        )
+        .optional_shortcut(
+            cfg!(target_os = "macos"),
+            Modifiers::META,
+            Key::Named(NamedKey::ArrowDown),
+            || {
+                Some(EditingAction::MoveCursor(
+                    EditingDirection::Forward,
+                    EditingMotion::DocumentStartOrEnd,
+                    update_selection,
+                ))
+            },
+        )
         .shortcut(Modifiers::empty(), Key::Named(NamedKey::Delete), || {
             Some(EditingAction::Delete)
         })

@@ -4,6 +4,7 @@
 
 pub(crate) mod accessibility_data;
 mod animation_manager;
+mod caret_movement;
 #[expect(clippy::module_inception, reason = "The interface name is Document")]
 pub(crate) mod document;
 pub(crate) mod document_embedder_controls;
