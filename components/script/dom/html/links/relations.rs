@@ -11,9 +11,12 @@ use net_traits::request::Referrer;
 use servo_constellation_traits::{LoadData, LoadOrigin, NavigationHistoryBehavior};
 use style::str::HTML_SPACE_CHARACTERS;
 
+use content_security_policy::sandboxing_directive::SandboxingFlagSet;
+
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::str::DOMString;
+use crate::dom::document::document_embedder_controls::save_as_file;
 use crate::dom::element::referrer_policy_for_element;
 use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
 use crate::dom::html::htmlareaelement::HTMLAreaElement;
@@ -382,6 +385,50 @@ pub(crate) fn get_element_target(
     }
     // Step 3. Return target.
     target
+}
+
+/// <https://html.spec.whatwg.org/multipage/#downloading-hyperlinks>
+///
+/// Saves what `subject` links to as a file when it has a `download` attribute, and says
+/// whether it is done with it. A link to another origin is followed instead, as in the
+/// other engines: a site could otherwise make a page of another one be saved under a
+/// name of its choosing.
+pub(crate) fn download_hyperlink(subject: &Element) -> bool {
+    if !subject.has_attribute(&local_name!("download")) {
+        return false;
+    }
+    // Step 1. If subject cannot navigate, then return.
+    if subject.cannot_navigate() {
+        return true;
+    }
+    // Step 2. If subject's node document's active sandboxing flag set has the sandboxed
+    // downloads browsing context flag set, then return.
+    let document = subject.owner_document();
+    if document
+        .active_sandboxing_flag_set()
+        .contains(SandboxingFlagSet::SANDBOXED_DOWNLOADS_BROWSING_CONTEXT_FLAG)
+    {
+        return true;
+    }
+    // Step 3. Let urlString be the result of encoding-parsing-and-serializing a URL given
+    // subject's href attribute value, relative to subject's node document.
+    // Step 4. If urlString is failure, then return.
+    let Some(href) = subject.get_attribute_string_value(&local_name!("href")) else {
+        return true;
+    };
+    let Ok(url) = document.encoding_parse_a_url(&href) else {
+        return true;
+    };
+    let own = matches!(url.scheme(), "blob" | "data") ||
+        *document.origin().immutable() == url.origin();
+    if !own {
+        return false;
+    }
+    let name = subject
+        .get_attribute_string_value(&local_name!("download"))
+        .filter(|name| !name.trim().is_empty());
+    save_as_file(document.window().upcast(), url, name);
+    true
 }
 
 /// <https://html.spec.whatwg.org/multipage/#following-hyperlinks-2>

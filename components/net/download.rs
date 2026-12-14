@@ -218,7 +218,7 @@ impl<Target> DownloadDiverter<Target> {
         let cancellation_listener = self.cancellation_listener.clone();
         let mut download = Download::new(
             url,
-            suggested_file_name(headers),
+            suggested_file_name(headers).or_else(|| request.download_file_name.clone()),
             mime_type,
             expected_length,
             receiver,

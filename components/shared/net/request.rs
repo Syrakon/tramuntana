@@ -519,6 +519,9 @@ pub struct RequestBuilder {
 
     /// <https://fetch.spec.whatwg.org/#concept-request-initiator>
     pub initiator: Initiator,
+    /// The name the page gave a file it asked to have saved, with the `download`
+    /// attribute of a link. The server's own name for it comes first.
+    pub download_file_name: Option<String>,
     pub response_tainting: ResponseTainting,
     /// Servo internal: if crash details are present, trigger a crash error page with these details.
     pub crash: Option<String>,
@@ -564,6 +567,7 @@ impl RequestBuilder {
             url_list: vec![],
             parser_metadata: ParserMetadata::Default,
             initiator: Initiator::None,
+            download_file_name: None,
             response_tainting: ResponseTainting::Basic,
             is_internal_request: Default::default(),
             crash: None,
@@ -578,6 +582,12 @@ impl RequestBuilder {
     /// <https://fetch.spec.whatwg.org/#concept-request-initiator>
     pub fn initiator(mut self, initiator: Initiator) -> RequestBuilder {
         self.initiator = initiator;
+        self
+    }
+
+    /// See [`Request::download_file_name`].
+    pub fn download_file_name(mut self, name: Option<String>) -> RequestBuilder {
+        self.download_file_name = name;
         self
     }
 
@@ -744,6 +754,7 @@ impl RequestBuilder {
         );
         request.preload_id = self.preload_id;
         request.initiator = self.initiator;
+        request.download_file_name = self.download_file_name;
         request.method = self.method;
         request.headers = self.headers;
         request.unsafe_request = self.unsafe_request;
@@ -825,6 +836,9 @@ pub struct Request {
     pub service_workers_mode: ServiceWorkersMode,
     /// <https://fetch.spec.whatwg.org/#concept-request-initiator>
     pub initiator: Initiator,
+    /// The name the page gave a file it asked to have saved, with the `download`
+    /// attribute of a link. The server's own name for it comes first.
+    pub download_file_name: Option<String>,
     /// <https://fetch.spec.whatwg.org/#concept-request-destination>
     pub destination: Destination,
     // TODO: priority object
@@ -893,6 +907,7 @@ impl Request {
             keep_alive: false,
             service_workers_mode: ServiceWorkersMode::All,
             initiator: Initiator::None,
+            download_file_name: None,
             destination: Destination::None,
             origin: origin.unwrap_or(Origin::Client),
             referrer,

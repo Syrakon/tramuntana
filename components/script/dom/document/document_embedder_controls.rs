@@ -594,7 +594,7 @@ impl ContextMenuNodes {
                 if let Some(url) = self.anchor_element.as_ref().and_then(|anchor_element| {
                     anchor_element.full_href_url_for_user_interface(cx.no_gc())
                 }) {
-                    save_as_file(window.upcast(), url);
+                    save_as_file(window.upcast(), url, None);
                 }
             },
             ContextMenuAction::SaveImage => {
@@ -603,7 +603,7 @@ impl ContextMenuNodes {
                     .as_ref()
                     .and_then(|image_element| image_element.full_image_url_for_user_interface())
                 {
-                    save_as_file(window.upcast(), url);
+                    save_as_file(window.upcast(), url, None);
                 }
             },
             ContextMenuAction::CopyImageLink => {
@@ -646,9 +646,10 @@ impl ContextMenuNodes {
 }
 
 /// Fetch `url` with the cookies and the referrer of the page, for the embedder to save it
-/// as a file. The body never comes here: `net` hands it to the embedder, as it does with a
-/// navigation that turns out to be a download.
-fn save_as_file(global: &GlobalScope, url: ServoUrl) {
+/// as a file, under `file_name` unless the server names it. The body never comes here:
+/// `net` hands it to the embedder, as it does with a navigation that turns out to be a
+/// download.
+pub(crate) fn save_as_file(global: &GlobalScope, url: ServoUrl, file_name: Option<String>) {
     let request = RequestBuilder::new(
         global.webview_id(),
         UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
@@ -656,6 +657,7 @@ fn save_as_file(global: &GlobalScope, url: ServoUrl) {
     )
     .with_global_scope(global)
     .initiator(Initiator::Download)
+    .download_file_name(file_name)
     .destination(Destination::None)
     .mode(RequestMode::NoCors)
     .credentials_mode(CredentialsMode::Include)

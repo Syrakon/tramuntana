@@ -33,7 +33,7 @@ use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::html::links::htmlhyperlinkelementutils::{
     HyperlinkElement, HyperlinkElementTraits,
 };
-use crate::dom::html::links::relations::{LinkRelations, follow_hyperlink};
+use crate::dom::html::links::relations::{LinkRelations, download_hyperlink, follow_hyperlink};
 use crate::dom::node::Node;
 use crate::dom::node::virtualmethods::VirtualMethods;
 
@@ -540,6 +540,9 @@ impl Activatable for HTMLAreaElement {
         _event: &Event,
         _target: &EventTarget,
     ) {
+        if download_hyperlink(self.as_element()) {
+            return;
+        }
         follow_hyperlink(cx, self.as_element(), self.relations.get(), None);
     }
 }

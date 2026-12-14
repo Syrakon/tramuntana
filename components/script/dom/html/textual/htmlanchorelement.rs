@@ -35,7 +35,7 @@ use crate::dom::html::htmlimageelement::HTMLImageElement;
 use crate::dom::html::links::htmlhyperlinkelementutils::{
     HyperlinkElement, HyperlinkElementTraits,
 };
-use crate::dom::html::links::relations::{LinkRelations, follow_hyperlink};
+use crate::dom::html::links::relations::{LinkRelations, download_hyperlink, follow_hyperlink};
 use crate::dom::mouseevent::MouseEvent;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{Node, NodeTraits};
@@ -381,8 +381,11 @@ impl Activatable for HTMLAnchorElement {
             ))
         }
 
-        // Step 2.
-        // TODO: Download the link is `download` attribute is set.
+        // Step 2. If subject has a download attribute, and the user agent decides to
+        // download it, download the hyperlink; otherwise follow it.
+        if download_hyperlink(element) {
+            return;
+        }
         follow_hyperlink(cx, element, self.relations.get(), ismap_suffix);
     }
 }
