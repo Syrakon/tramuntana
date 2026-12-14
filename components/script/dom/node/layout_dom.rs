@@ -5,6 +5,7 @@
 //! Methods for layout of node
 
 use atomic_refcell::AtomicRef;
+use html5ever::{local_name, ns};
 use layout_api::{
     GenericLayoutData, HTMLCanvasData, HTMLMediaData, LayoutElementType, LayoutNodeType,
     SVGElementData,
@@ -26,6 +27,7 @@ use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 use crate::dom::html::htmlcanvaselement::HTMLCanvasElement;
+use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
 use crate::dom::html::htmlslotelement::HTMLSlotElement;
@@ -282,9 +284,30 @@ impl<'dom> LayoutDom<'dom, Node> {
     }
 
     pub(crate) fn text_node_paints_caret(&self) -> bool {
-        // TODO: Add support for `contenteditable`.
         self.parent_node_ref()
-            .is_some_and(|parent| parent.is_text_container_of_single_line_input())
+            .is_some_and(|parent| parent.is_text_container_of_single_line_input()) ||
+            self.is_inside_editing_host_for_layout()
+    }
+
+    /// Whether this node is editable or an editing host, as `Node::editing_host_of`
+    /// decides it, read from the `contenteditable` attributes of its ancestors.
+    /// <https://html.spec.whatwg.org/multipage/#editing-host>
+    fn is_inside_editing_host_for_layout(&self) -> bool {
+        let mut ancestor = Some(*self);
+        while let Some(node) = ancestor {
+            if let Some(element) = node.downcast::<HTMLElement>() {
+                let value = element
+                    .upcast::<Element>()
+                    .get_attr_val_for_layout(&ns!(), &local_name!("contenteditable"));
+                match value.map(str::to_ascii_lowercase).as_deref() {
+                    Some("" | "true" | "plaintext-only") => return true,
+                    Some("false") => return false,
+                    _ => {},
+                }
+            }
+            ancestor = node.parent_node_ref();
+        }
+        false
     }
 
     pub(crate) fn text_node_needs_caret_placeholder(&self) -> bool {
