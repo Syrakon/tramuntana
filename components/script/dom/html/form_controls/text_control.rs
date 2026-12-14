@@ -88,6 +88,8 @@ pub(crate) trait TextControlElement {
             },
             EditingAction::Backspace(_) => (None, InputEventType::DeleteContentBackward),
             EditingAction::Delete => (None, InputEventType::DeleteContentForward),
+            EditingAction::Undo => (None, InputEventType::HistoryUndo),
+            EditingAction::Redo => (None, InputEventType::HistoryRedo),
             EditingAction::InsertNewline | EditingAction::InsertParagraph
                 if self.text_input().mode() == Lines::Multiple =>
             {

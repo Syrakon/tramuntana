@@ -13,18 +13,19 @@ use accesskit::{
 };
 use dpi::PhysicalSize;
 use embedder_traits::{
-    ContextMenuAction, ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlRequest, Image,
+    ContextMenuAction, ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlRequest, FindInPageRequest,
+    FindInPageResult, Image,
     InputEvent, InputEventAndId, InputEventId, JSValue, JavaScriptEvaluationError, LoadStatus,
     MediaSessionActionType, NewWebViewDetails, ScreenGeometry, ScreenshotCaptureError, Scroll,
     TemporarySession, Theme, TraversalId, UrlRequest, ViewportDetails, WebViewPoint, WebViewRect,
 };
 use euclid::{Scale, Size2D};
 use image::RgbaImage;
-use log::debug;
+use log::{debug, warn};
 use paint_api::WebViewTrait;
 use paint_api::rendering_context::RenderingContext;
 use servo_base::Epoch;
-use servo_base::generic_channel::GenericSender;
+use servo_base::generic_channel::{GenericCallback, GenericSender};
 use servo_base::id::WebViewId;
 use servo_config::pref;
 use servo_constellation_traits::{
@@ -517,6 +518,17 @@ impl WebView {
             .expect("BUG: invalid WebView instance");
     }
 
+    /// Silence everything the pages of this [`WebView`] play, or let it be heard again.
+    /// It lasts across navigations, and the pages are not told.
+    pub fn set_muted(&self, muted: bool) {
+        self.servo()
+            .constellation_proxy()
+            .send(EmbedderToConstellationMessage::SetWebViewMuted(
+                self.id(),
+                muted,
+            ))
+    }
+
     /// Notify this [`WebView`] of a change to the system theme (e.g. light or dark mode).
     pub fn notify_theme_change(&self, theme: Theme) {
         self.servo()
@@ -785,6 +797,33 @@ impl WebView {
             script.to_string(),
             Box::new(callback),
         );
+    }
+
+    /// Look for a text in the page, select the match `request` asks for and bring it into
+    /// view. No script runs for it. `callback` is called on another thread with what was
+    /// found, and not at all if there is no page to look in.
+    ///
+    /// Frames with a document of their own are not looked into.
+    pub fn find_in_page(
+        &self,
+        request: FindInPageRequest,
+        callback: impl Fn(FindInPageResult) + Send + 'static,
+    ) {
+        let callback = GenericCallback::new(move |result| match result {
+            Ok(result) => callback(result),
+            Err(error) => warn!("Could not read what was found in the page: {error}"),
+        });
+        match callback {
+            Ok(callback) => self
+                .servo()
+                .constellation_proxy()
+                .send(EmbedderToConstellationMessage::FindInPage(
+                    self.id(),
+                    request,
+                    callback,
+                )),
+            Err(error) => warn!("Could not look for a text in the page: {error}"),
+        }
     }
 
     /// Asynchronously take a screenshot of the [`WebView`] contents, given a `rect` or the whole

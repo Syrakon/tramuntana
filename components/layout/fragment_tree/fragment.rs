@@ -15,7 +15,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use servo_arc::Arc as ServoArc;
 use servo_base::id::PipelineId;
 use servo_base::print_tree::PrintTree;
-use servo_base::text::Utf32CodeUnits;
+use servo_base::text::{RangeAny, Utf32CodeUnits};
 use servo_url::ServoUrl;
 use style::Zero;
 use style::properties::ComputedValues;
@@ -562,6 +562,77 @@ impl TextFragment {
         }
 
         Some(current_character)
+    }
+
+    /// How far into this fragment, along the line, the characters of `range` start and end.
+    /// The range is in layout text, as [`Self::character_range_in_dom_node`] is.
+    ///
+    /// TODO: This does not account for vertical text and RTL text properly.
+    pub(crate) fn advances_of_character_range(&self, range: &Range<Utf32CodeUnits>) -> (Au, Au) {
+        let mut current_character_index = self.character_range_in_dom_node.start;
+        let mut current_advance = Au::zero();
+        let mut start_advance = None;
+        let mut end_advance = None;
+        for glyph_store in self.glyphs.iter() {
+            let glyph_store_character_count = glyph_store.character_count();
+            if current_character_index + glyph_store_character_count < range.start {
+                current_advance += glyph_store.total_advance() +
+                    (self.justification_adjustment * glyph_store.total_word_separators() as i32);
+                current_character_index += glyph_store_character_count;
+                continue;
+            }
+
+            if current_character_index >= range.end {
+                break;
+            }
+
+            for glyph in glyph_store.glyphs() {
+                if current_character_index >= range.start {
+                    start_advance = start_advance.or(Some(current_advance));
+                }
+
+                current_character_index += glyph.character_count();
+                current_advance += glyph.advance();
+                if glyph.char_is_word_separator() {
+                    current_advance += self.justification_adjustment;
+                }
+
+                if current_character_index <= range.end {
+                    end_advance = Some(current_advance);
+                }
+            }
+        }
+
+        (
+            start_advance.unwrap_or(current_advance),
+            end_advance.unwrap_or(current_advance),
+        )
+    }
+
+    /// The part of this fragment that holds the given range of the text of its DOM node,
+    /// in the coordinates of its parent, or `None` if it holds none of it.
+    pub(crate) fn rect_of_dom_range(
+        &self,
+        dom_range: RangeAny<Utf32CodeUnits>,
+    ) -> Option<PhysicalRect<Au>> {
+        let range = self.run_data.map_dom_range_to_transformed_range(dom_range);
+        let own = &self.character_range_in_dom_node;
+        let touches = if range.is_empty() {
+            own.start <= range.start && range.start <= own.end
+        } else {
+            own.start < range.end && range.start < own.end
+        };
+        if !touches {
+            return None;
+        }
+        let mut rect = self.base.rect();
+        // Keep the box as it is when all of it is asked for: its width is the one layout used.
+        if range.start > own.start || range.end < own.end {
+            let (start, end) = self.advances_of_character_range(&range);
+            rect.origin.x += start;
+            rect.size.width = (end - start).max(Au::zero());
+        }
+        Some(rect)
     }
 
     fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {

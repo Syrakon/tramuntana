@@ -173,6 +173,9 @@ struct PlayerInner {
     /// instant rate change made since.
     play_rate: Cell<f64>,
     muted: Cell<bool>,
+    /// Whether the embedder silenced the page this player is of. Apart from `muted`,
+    /// which is the page's own and all it is told of.
+    silenced: Cell<bool>,
     volume: Cell<f64>,
     stream_type: StreamType,
     last_metadata: Option<Metadata>,
@@ -236,8 +239,14 @@ impl PlayerInner {
         }
 
         self.muted.set(muted);
-        self.player.set_mute(muted);
+        self.player.set_mute(muted || self.silenced.get());
         Ok(())
+    }
+
+    fn set_silenced(&self, silenced: bool) {
+        if self.silenced.replace(silenced) != silenced {
+            self.player.set_mute(self.muted.get() || silenced);
+        }
     }
 
     pub fn muted(&self) -> bool {
@@ -868,6 +877,8 @@ pub struct GStreamerPlayer {
     stream_type: StreamType,
     /// Decorator used to setup the video sink and process the produced frames.
     render: Arc<Mutex<GStreamerRender>>,
+    /// Whether the embedder silenced the page, kept for when the player is set up.
+    silenced: Cell<bool>,
 }
 
 impl GStreamerPlayer {
@@ -899,6 +910,7 @@ impl GStreamerPlayer {
             is_ready: Arc::new(Once::new()),
             stream_type,
             render: Arc::new(Mutex::new(GStreamerRender::new(gl_context))),
+            silenced: Cell::new(false),
         }
     }
 
@@ -953,7 +965,7 @@ impl GStreamerPlayer {
         // at the remembered volume while its page says neither. Stating both here
         // makes the sink open its stream with them instead of with what the server
         // remembers. They are the values `PlayerInner` starts from.
-        player.set_mute(DEFAULT_MUTED);
+        player.set_mute(DEFAULT_MUTED || self.silenced.get());
         player.set_volume(DEFAULT_VOLUME);
 
         // Set player position interval update to 0.5 seconds. With source buffers
@@ -1119,6 +1131,7 @@ impl GStreamerPlayer {
             playback_rate: Cell::new(DEFAULT_PLAYBACK_RATE),
             play_rate: Cell::new(DEFAULT_PLAYBACK_RATE),
             muted: Cell::new(DEFAULT_MUTED),
+            silenced: Cell::new(self.silenced.get()),
             volume: Cell::new(DEFAULT_VOLUME),
             stream_type: self.stream_type,
             last_metadata: None,
@@ -1513,7 +1526,13 @@ impl MediaInstance for GStreamerPlayer {
     }
 
     fn mute(&self, val: bool) -> Result<(), MediaInstanceError> {
-        self.set_mute(val).map_err(|_| MediaInstanceError)
+        self.silenced.set(val);
+        // A player not set up yet takes it from `silenced` when it is: setting it up
+        // here would build a pipeline for media that may never play.
+        if let Some(inner) = self.inner.borrow().as_ref() {
+            inner.lock().map_err(|_| MediaInstanceError)?.set_silenced(val);
+        }
+        Ok(())
     }
 
     fn suspend(&self) -> Result<(), MediaInstanceError> {

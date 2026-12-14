@@ -400,7 +400,10 @@ impl Document {
             // TODO: composition should be supported once editing hosts have selection support
             EditingAction::MoveCursor(..) |
             EditingAction::StartComposition |
-            EditingAction::EndComposition(..) => return false,
+            EditingAction::EndComposition(..) |
+            // TODO: editing hosts keep no history of what the user changed.
+            EditingAction::Undo |
+            EditingAction::Redo => return false,
             EditingAction::SelectAll | EditingAction::Clipboard(_) => {
                 unreachable!("Should have been handled before this point.")
             },
@@ -806,6 +809,17 @@ pub(crate) fn editing_action_from_keyboard_event(
         .shortcut(CMD_OR_CONTROL, 'V', || {
             Some(EditingAction::Clipboard(ClipboardAction::Paste))
         })
+        .shortcut(CMD_OR_CONTROL, 'Z', || Some(EditingAction::Undo))
+        .shortcut(CMD_OR_CONTROL | Modifiers::SHIFT, 'Z', || {
+            Some(EditingAction::Redo)
+        })
+        // Not on macOS, where Cmd+Y is no redo.
+        .optional_shortcut(
+            !cfg!(target_os = "macos"),
+            CMD_OR_CONTROL,
+            'Y',
+            || Some(EditingAction::Redo),
+        )
         // The other paste chords Chromium and Firefox take on Linux and
         // Windows: Ctrl+Shift+V (paste as plain text, which is all Servo pastes)
         // and Shift+Insert. Emoji pickers and other tools that type through a

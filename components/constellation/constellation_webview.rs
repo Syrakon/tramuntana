@@ -91,6 +91,10 @@ pub(crate) struct ConstellationWebView {
     /// are hidden will be throttled.
     hidden: bool,
 
+    /// Whether the embedder silenced everything the pages of this
+    /// [`ConstellationWebView`] play.
+    pub muted: bool,
+
     /// Whether or not this [`ConstellationWebView`] has system focus. This is
     /// a distinct piece of state from [`Self::focused_browsing_context_id`] which
     /// tracks the frame with focus regardless of system focus state.
@@ -133,6 +137,7 @@ impl ConstellationWebView {
             pending_viewport_details: Default::default(),
             theme: Theme::Light,
             hidden: false,
+            muted: false,
             has_system_focus: true,
             accessibility_active: false,
             screenshot_readiness_requests: Default::default(),

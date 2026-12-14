@@ -101,6 +101,7 @@ use servo_constellation_traits::{
     ScriptToConstellationMessage, ScrollStateUpdate, SessionHistoryTraversalRequest,
     StructuredSerializedData, TargetSnapshotParams, TraversalDirection, WindowSizeType,
 };
+use servo_media::{ClientContextId, ServoMedia};
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use smallvec::SmallVec;
 use storage_traits::StorageThreads;
@@ -1811,6 +1812,12 @@ impl ScriptThread {
             ScriptThreadMessage::SetThrottled(pipeline_id, throttled) => {
                 self.handle_set_throttled_msg(cx, pipeline_id, throttled)
             },
+            ScriptThreadMessage::SetMuted(pipeline_id, muted) => {
+                ServoMedia::get().mute(
+                    &ClientContextId::build(pipeline_id.namespace_id.0, pipeline_id.index.0.get()),
+                    muted,
+                );
+            },
             ScriptThreadMessage::PostMessage {
                 target: target_pipeline_id,
                 source_webview,
@@ -1931,6 +1938,16 @@ impl ScriptThread {
             },
             ScriptThreadMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
+            },
+            ScriptThreadMessage::FindInPage(pipeline_id, request, callback) => {
+                let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
+                    return;
+                };
+                let mut realm = enter_auto_realm(cx, &*window);
+                let result = window.Document().find_in_page(&mut realm, request);
+                if let Err(error) = callback.send(result) {
+                    warn!("Could not answer a search of the page: {error}");
+                }
             },
             ScriptThreadMessage::EvaluateJavaScript(
                 webview_id,

@@ -313,6 +313,11 @@ pub(crate) fn convert_request_to_csp_request(request: &Request) -> Option<csp::R
     if request.is_internal_request == InternalRequest::Yes {
         return None;
     }
+    // A file the user asked to save: the policy says what the page may load into itself,
+    // and nothing of this response reaches the page.
+    if request.initiator == Initiator::Download {
+        return None;
+    }
     let origin = match &request.origin {
         Origin::Client => return None,
         Origin::Origin(origin) => origin,

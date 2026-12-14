@@ -19,6 +19,7 @@ use embedder_traits::user_contents::{
     UserContentManagerId, UserScript, UserScriptId, UserStyleSheet, UserStyleSheetId,
 };
 use embedder_traits::{
+    FindInPageRequest, FindInPageResult,
     AllowOrDeny, EmbedderControlId, EmbedderControlResponse, InputEventAndId, JavaScriptEvaluationId,
     MediaSessionActionType, NewWebViewDetails, PaintHitTestResult, Theme, TraversalId, UrlRequest,
     StorageAccessSites, ViewportDetails, WebDriverCommandMsg,
@@ -104,6 +105,8 @@ pub enum EmbedderToConstellationMessage {
     /// which means they use less resources, by stopping animations and running timers at a
     /// heavily limited rate.
     SetWebViewHidden(WebViewId, bool),
+    /// Silence, or let be heard again, everything the pages of a `WebView` play.
+    SetWebViewMuted(WebViewId, bool),
     /// The Servo renderer scrolled and is updating the scroll states of the nodes in the
     /// given pipeline via the constellation.
     SetScrollStates(PipelineId, ScrollStateUpdate),
@@ -112,6 +115,12 @@ pub enum EmbedderToConstellationMessage {
     /// Evaluate a JavaScript string in the context of a `WebView`. When execution is complete or an
     /// error is encountered, a correpsonding message will be sent to the embedding layer.
     EvaluateJavaScript(WebViewId, JavaScriptEvaluationId, String),
+    /// Look for a text in the page of a `WebView` and answer through the callback.
+    FindInPage(
+        WebViewId,
+        FindInPageRequest,
+        GenericCallback<FindInPageResult>,
+    ),
     /// Create a memory report and return it via the [`GenericCallback`]
     CreateMemoryReport(GenericCallback<MemoryReportResult>),
     /// Sends the generated image key to the image cache associated with this pipeline.

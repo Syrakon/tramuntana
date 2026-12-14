@@ -34,6 +34,10 @@ pub struct Download {
     pub mime_type: Option<String>,
     /// The length the server announced, if any. The body may still differ from it.
     pub expected_length: Option<u64>,
+    /// Whether the user asked to save this file (a "save link as"), rather than a
+    /// navigation turning out to be one. A file the user asked to save is saved even
+    /// when the embedder could show it, as it may a PDF.
+    pub asked_to_save: bool,
     /// The body of the file and how the transfer ended.
     pub events: Receiver<DownloadEvent>,
     cancel: Box<dyn Fn() + Send>,
@@ -53,6 +57,7 @@ impl Download {
             suggested_file_name,
             mime_type,
             expected_length,
+            asked_to_save: false,
             events,
             cancel,
         }
@@ -71,6 +76,7 @@ impl Debug for Download {
             .field("suggested_file_name", &self.suggested_file_name)
             .field("mime_type", &self.mime_type)
             .field("expected_length", &self.expected_length)
+            .field("asked_to_save", &self.asked_to_save)
             .finish_non_exhaustive()
     }
 }

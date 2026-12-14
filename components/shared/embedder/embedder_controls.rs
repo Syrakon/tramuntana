@@ -168,9 +168,14 @@ pub enum ContextMenuAction {
 
     CopyLink,
     OpenLinkInNewWebView,
+    /// Fetch what the link points at and hand it to the embedder as a download,
+    /// whatever its type.
+    SaveLink,
 
     CopyImageLink,
     OpenImageInNewView,
+    /// The same as [`ContextMenuAction::SaveLink`], for the image.
+    SaveImage,
 
     Cut,
     Copy,
@@ -348,4 +353,30 @@ pub enum ConfirmResponse {
 pub enum PromptResponse {
     Ok(String),
     Cancel,
+}
+
+/// A search of the text of a page, see `WebView::find_in_page`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct FindInPageRequest {
+    pub text: String,
+    pub step: FindInPageStep,
+}
+
+/// Which match of a search is wanted. Each is named by its index in the order of the page,
+/// as in [`FindInPageResult::current`]; after the last one comes the first.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub enum FindInPageStep {
+    First,
+    After(usize),
+    Before(usize),
+}
+
+/// What a search of the text of a page found.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct FindInPageResult {
+    /// The text looked for, to tell which search this answers.
+    pub text: String,
+    pub count: usize,
+    /// The match now selected and in view.
+    pub current: Option<usize>,
 }

@@ -16,6 +16,7 @@ use js::rust::HandleObject;
 use script_bindings::cell::DomRefCell;
 use script_bindings::dom::{MutDom, UnrootedDom};
 use script_bindings::reflector::reflect_weak_referenceable_dom_object_with_proto;
+use servo_base::text::{RangeAny, Utf16CodeUnits};
 use smallvec::SmallVec;
 use style_traits::CSSPixel;
 
@@ -368,10 +369,25 @@ impl Range {
         self.abstract_range().Collapsed()
     }
 
+    /// <https://drafts.csswg.org/cssom-view/#dom-range-getboundingclientrect>
+    pub(crate) fn bounding_rect(&self) -> Rect<Au, CSSPixel> {
+        // Step 1. Let list be the result of invoking getClientRects() on the same range this method was invoked on.
+        // Step 2. If list is empty return a DOMRect object whose x, y, width and height members are zero.
+        // Step 3. If all rectangles in list have zero width or height, return the first rectangle in list.
+        // Step 4. Otherwise, return a DOMRect object describing the smallest rectangle that includes all
+        // of the rectangles in list of which the height or width is not zero.
+        let rects = self.client_rects();
+        rects
+            .iter()
+            .filter(|rect| !rect.is_empty())
+            .copied()
+            .reduce(|bounds, rect| bounds.union(&rect))
+            .or_else(|| rects.first().copied())
+            .unwrap_or_default()
+    }
+
     /// <https://drafts.csswg.org/cssom-view/#dom-range-getclientrects>
-    fn client_rects(&self, no_gc: &NoGC) -> Vec<Rect<Au, CSSPixel>> {
-        // FIXME: For text nodes that are only partially selected, this should return the client
-        // rect of the selected part, not the whole text node.
+    fn client_rects(&self) -> Vec<Rect<Au, CSSPixel>> {
         let start = self.start_container();
         let end = self.end_container();
         // > The getClientRects() method, when invoked, must return an empty DOMRectList
@@ -380,24 +396,60 @@ impl Range {
             return vec![];
         }
 
-        // Per the spec, only Text nodes contribute rects when the range is collapsed
-        // (including when the boundary points are identical).
-        if self.collapsed() {
-            if start.is::<CharacterData>() {
-                return start.border_boxes();
-            } else {
-                return vec![];
+        let root = start.owner_doc();
+        let root = root.upcast::<Node>();
+        // The first node in tree order from a boundary point on: a text is cut by it, and an
+        // element has it between two of its children.
+        let node_at = |container: &Node, offset: u32| {
+            if container.is::<CharacterData>() {
+                return Some(DomRoot::from_ref(container));
+            }
+            container
+                .children()
+                .nth(offset as usize)
+                .or_else(|| container.following_nodes(root, ShadowIncluding::No).next_skipping_children())
+        };
+        let Some(first) = node_at(&start, self.start_offset()) else {
+            return vec![];
+        };
+        let after = if end.is::<CharacterData>() {
+            end.following_nodes(root, ShadowIncluding::No).next()
+        } else {
+            node_at(&end, self.end_offset())
+        };
+
+        let mut rects = Vec::new();
+        // The last element whose own boxes are in: what it holds is selected with it.
+        let mut selected: Option<DomRoot<Node>> = None;
+        let nodes = iter::once(first.clone())
+            .chain(first.following_nodes(root, ShadowIncluding::No))
+            .take_while(|node| Some(node) != after.as_ref());
+        for node in nodes {
+            if let Some(text) = node.downcast::<Text>() {
+                // > For each Text node selected or partially selected by the range (including
+                // > when the boundary-points are identical), include scaled DOMRect object.
+                let data = text.upcast::<CharacterData>().data();
+                let offset =
+                    |offset: u32| Utf16CodeUnits(offset).to_utf32_code_units_in(&data);
+                let range = RangeAny::new(
+                    (node == start).then(|| offset(self.start_offset())),
+                    (node == end).then(|| offset(self.end_offset())),
+                );
+                rects.extend(node.owner_window().text_range_areas_query(text, range));
+            } else if node.is::<Element>() && !node.is_inclusive_ancestor_of(&end) {
+                // > For each element selected by the range, whose parent is not selected by the
+                // > range, include the list of DOMRect objects that the result of invoking
+                // > getClientRects() on the element.
+                if !selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.is_ancestor_of(&node))
+                {
+                    rects.extend(node.border_boxes());
+                    selected = Some(node);
+                }
             }
         }
-
-        let document = start.owner_doc();
-        let unrooted_end = end.as_unrooted(no_gc);
-        start
-            .following_nodes_unrooted(no_gc, document.upcast::<Node>(), ShadowIncluding::No)
-            .take_while(move |node| *node != *end)
-            .chain(iter::once(unrooted_end))
-            .flat_map(move |node| node.border_boxes())
-            .collect()
+        rects
     }
 
     /// <https://dom.spec.whatwg.org/#concept-range-bp-set>
@@ -1335,7 +1387,7 @@ impl RangeMethods<crate::DomTypeHolder> for Range {
         let start = self.start_container();
         let window = start.owner_window();
 
-        let client_rects = self.client_rects(cx.no_gc());
+        let client_rects = self.client_rects();
         let client_rects = client_rects
             .iter()
             .map(|rect| {
@@ -1357,16 +1409,7 @@ impl RangeMethods<crate::DomTypeHolder> for Range {
     fn GetBoundingClientRect(&self, cx: &mut JSContext) -> DomRoot<DOMRect> {
         let window = self.start_container().owner_window();
 
-        // Step 1. Let list be the result of invoking getClientRects() on the same range this method was invoked on.
-        let list = self.client_rects(cx.no_gc());
-
-        // Step 2. If list is empty return a DOMRect object whose x, y, width and height members are zero.
-        // Step 3. If all rectangles in list have zero width or height, return the first rectangle in list.
-        // Step 4. Otherwise, return a DOMRect object describing the smallest rectangle that includes all
-        // of the rectangles in list of which the height or width is not zero.
-        let bounding_rect = list
-            .into_iter()
-            .fold(euclid::Rect::zero(), |acc, rect| acc.union(&rect));
+        let bounding_rect = self.bounding_rect();
 
         DOMRect::new(
             cx,

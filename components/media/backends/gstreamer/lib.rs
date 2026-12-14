@@ -19,7 +19,7 @@ mod render;
 mod source;
 pub mod webrtc;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -61,6 +61,8 @@ pub type WeakMediaInstanceHashMap = HashMap<ClientContextId, Vec<(usize, WeakMed
 pub struct GStreamerBackend {
     capture_mocking: AtomicBool,
     instances: Arc<Mutex<WeakMediaInstanceHashMap>>,
+    /// The client contexts that are muted, for what they create from then on.
+    muted_contexts: Mutex<HashSet<ClientContextId>>,
     next_instance_id: AtomicUsize,
     /// Channel to communicate media instances with its owner Backend.
     backend_chan: Arc<Mutex<Sender<BackendMsg>>>,
@@ -233,9 +235,16 @@ impl GStreamerBackend {
         Ok(Box::new(GStreamerBackend {
             capture_mocking: AtomicBool::new(false),
             instances,
+            muted_contexts: Default::default(),
             next_instance_id: AtomicUsize::new(0),
             backend_chan: Arc::new(Mutex::new(backend_chan)),
         }))
+    }
+
+    fn is_muted(&self, id: &ClientContextId) -> bool {
+        self.muted_contexts
+            .lock()
+            .is_ok_and(|muted| muted.contains(id))
     }
 
     fn media_instance_action(
@@ -283,6 +292,13 @@ impl Backend for GStreamerBackend {
             audio_renderer,
             gl_context,
         )));
+        if self.is_muted(context_id) &&
+            player
+                .lock()
+                .is_ok_and(|player| MediaInstance::mute(&*player, true).is_err())
+        {
+            warn!("Could not mute a new player of a muted page");
+        }
         let mut instances = self.instances.lock().unwrap();
         let entry = instances.entry(*context_id).or_default();
         entry.push((id, Arc::downgrade(&player).clone()));
@@ -298,6 +314,12 @@ impl Backend for GStreamerBackend {
         let id = self.next_instance_id.fetch_add(1, Ordering::Relaxed);
         let audio_context =
             AudioContext::new::<Self>(id, client_context_id, self.backend_chan.clone(), options)?;
+
+        if self.is_muted(client_context_id) &&
+            MediaInstance::mute(&audio_context, true).is_err()
+        {
+            warn!("Could not mute a new audio context of a muted page");
+        }
 
         let audio_context = Arc::new(Mutex::new(audio_context));
 
@@ -374,6 +396,21 @@ impl Backend for GStreamerBackend {
     }
 
     fn mute(&self, id: &ClientContextId, val: bool) {
+        if let Ok(mut muted) = self.muted_contexts.lock() {
+            if val {
+                muted.insert(*id);
+            } else {
+                muted.remove(id);
+            }
+        }
+        // Most pages have no media, so there being no instance is nothing to warn of.
+        if self
+            .instances
+            .lock()
+            .is_ok_and(|instances| !instances.contains_key(id))
+        {
+            return;
+        }
         self.media_instance_action(
             id,
             &(move |instance: &dyn MediaInstance| instance.mute(val)),

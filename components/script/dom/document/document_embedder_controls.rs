@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 
+use bytes::Bytes;
 use embedder_traits::{
     ClipboardAction, ContextMenuAction, ContextMenuElementInformation,
     ContextMenuElementInformationFlags, ContextMenuItem, ContextMenuRequest, DataListOption,
@@ -14,8 +15,12 @@ use embedder_traits::{
 };
 use euclid::{Point2D, Rect, Size2D};
 use js::context::{JSContext, NoGC};
-use net_traits::CoreResourceMsg;
+use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::filemanager_thread::FileManagerThreadMsg;
+use net_traits::request::{
+    CacheMode, CredentialsMode, Destination, Initiator, RequestBuilder, RequestId, RequestMode,
+};
+use net_traits::{CoreResourceMsg, FetchMetadata, NetworkError, ResourceFetchTiming};
 use rustc_hash::FxHashMap;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::HTMLAnchorElementBinding::HTMLAnchorElementMethods;
@@ -34,6 +39,8 @@ use webrender_api::units::{DeviceIntRect, DevicePoint};
 use crate::dom::activation::Activatable;
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::trace::NoTrace;
+use crate::dom::csp::{GlobalCspReporting, Violation};
+use crate::dom::globalscope::GlobalScope;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
@@ -41,6 +48,8 @@ use crate::dom::types::{
     Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement,
     Window,
 };
+use crate::fetch::fetch::RequestWithGlobalScope;
+use crate::fetch::network_listener::FetchResponseListener;
 use crate::messaging::MainThreadScriptMsg;
 use crate::navigation::navigate;
 
@@ -387,6 +396,11 @@ impl DocumentEmbedderControls {
                     action: ContextMenuAction::CopyLink,
                     enabled: true,
                 },
+                ContextMenuItem::Item {
+                    label: "Save Link As File".into(),
+                    action: ContextMenuAction::SaveLink,
+                    enabled: true,
+                },
                 ContextMenuItem::Separator,
             ]);
         }
@@ -406,6 +420,11 @@ impl DocumentEmbedderControls {
                 ContextMenuItem::Item {
                     label: "Copy Image Link".into(),
                     action: ContextMenuAction::CopyImageLink,
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: "Save Image".into(),
+                    action: ContextMenuAction::SaveImage,
                     enabled: true,
                 },
                 ContextMenuItem::Separator,
@@ -571,6 +590,22 @@ impl ContextMenuNodes {
                     open_url_in_new_webview(cx, url);
                 };
             },
+            ContextMenuAction::SaveLink => {
+                if let Some(url) = self.anchor_element.as_ref().and_then(|anchor_element| {
+                    anchor_element.full_href_url_for_user_interface(cx.no_gc())
+                }) {
+                    save_as_file(window.upcast(), url);
+                }
+            },
+            ContextMenuAction::SaveImage => {
+                if let Some(url) = self
+                    .image_element
+                    .as_ref()
+                    .and_then(|image_element| image_element.full_image_url_for_user_interface())
+                {
+                    save_as_file(window.upcast(), url);
+                }
+            },
             ContextMenuAction::CopyImageLink => {
                 let Some(image_element) = &self.image_element else {
                     return;
@@ -607,5 +642,76 @@ impl ContextMenuNodes {
                 editing_context.select_all(cx);
             },
         }
+    }
+}
+
+/// Fetch `url` with the cookies and the referrer of the page, for the embedder to save it
+/// as a file. The body never comes here: `net` hands it to the embedder, as it does with a
+/// navigation that turns out to be a download.
+fn save_as_file(global: &GlobalScope, url: ServoUrl) {
+    let request = RequestBuilder::new(
+        global.webview_id(),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
+        global.get_referrer(),
+    )
+    .with_global_scope(global)
+    .initiator(Initiator::Download)
+    .destination(Destination::None)
+    .mode(RequestMode::NoCors)
+    .credentials_mode(CredentialsMode::Include)
+    // The file goes to disk: a second copy in the HTTP cache would be of no use.
+    .cache_mode(CacheMode::NoStore);
+    global.fetch(
+        request,
+        SaveAsFileListener {
+            url,
+            global: Trusted::new(global),
+        },
+        global.task_manager().networking_task_source().into(),
+    );
+}
+
+/// Hears of a fetch made by [`save_as_file`]. There is nothing for it to do: the embedder
+/// follows the download, and the page is told nothing about it.
+struct SaveAsFileListener {
+    url: ServoUrl,
+    global: Trusted<GlobalScope>,
+}
+
+impl FetchResponseListener for SaveAsFileListener {
+    fn process_request_body(&mut self, _: RequestId) {}
+
+    fn process_response(
+        &mut self,
+        _: &mut JSContext,
+        _: RequestId,
+        metadata: Result<FetchMetadata, NetworkError>,
+    ) {
+        if let Err(error) = metadata {
+            log::warn!("Could not save {} as a file: {error:?}", self.url);
+        }
+    }
+
+    fn process_response_chunk(&mut self, _: &mut JSContext, _: RequestId, _: Bytes) {}
+
+    fn process_response_eof(
+        self,
+        _: &mut JSContext,
+        _: RequestId,
+        _: Result<(), NetworkError>,
+        _: ResourceFetchTiming,
+    ) {
+        // No entry in the page's resource timing: the user saved the file, not the page.
+    }
+
+    fn process_csp_violations(
+        &mut self,
+        cx: &mut JSContext,
+        _: RequestId,
+        violations: Vec<Violation>,
+    ) {
+        self.global
+            .root()
+            .report_csp_violations(cx, violations, None, None);
     }
 }

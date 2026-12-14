@@ -25,6 +25,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::editing::SelectionGranularity;
 use crate::dom::event::Event;
+use crate::dom::html::form_controls::edit_history::{Edit, EditHistory, EditKind};
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::mouseevent::MouseEvent;
 use crate::dom::text_control::TextControlElement;
@@ -152,6 +153,13 @@ pub struct TextInput<T: ClipboardProvider> {
     /// Was last change made by set_content?
     was_last_change_by_set_content: bool,
 
+    /// What the user changed, to undo it.
+    #[no_trace]
+    history: EditHistory,
+    /// What the edit being made comes from.
+    #[no_trace]
+    edit_kind: EditKind,
+
     #[no_trace]
     pub(crate) previous_selection_range: Range<RopeIndex>,
     #[no_trace]
@@ -183,6 +191,8 @@ pub enum InputEventType {
     DeleteByCut,
     DeleteContentBackward,
     DeleteContentForward,
+    HistoryUndo,
+    HistoryRedo,
     Nothing,
 }
 
@@ -196,6 +206,8 @@ impl InputEventType {
             Self::DeleteByCut => "deleteByCut",
             Self::DeleteContentBackward => "deleteContentBackward",
             Self::DeleteContentForward => "deleteContentForward",
+            Self::HistoryUndo => "historyUndo",
+            Self::HistoryRedo => "historyRedo",
             Self::Nothing => "",
         }
     }
@@ -223,6 +235,8 @@ impl<T: ClipboardProvider> TextInput<T> {
             min_length: Default::default(),
             selection_direction: SelectionDirection::None,
             was_last_change_by_set_content: true,
+            history: Default::default(),
+            edit_kind: Default::default(),
             previous_selection_range: Default::default(),
             selection_for_layout: None,
         }
@@ -424,7 +438,13 @@ impl<T: ClipboardProvider> TextInput<T> {
 
         let start = self.selection_start();
         let end = self.selection_end();
+        let edit = Edit {
+            at: self.rope.index_to_utf8_offset(start).0 as usize,
+            removed: self.selection_slice().into(),
+            inserted: string_to_insert.clone(),
+        };
         let end_index_of_insertion = self.rope.replace_range(start..end, string_to_insert);
+        self.history.record(edit, self.edit_kind);
 
         self.was_last_change_by_set_content = false;
         self.clear_selection();
@@ -538,11 +558,82 @@ impl<T: ClipboardProvider> TextInput<T> {
         self.edit_point = Default::default();
     }
 
+    /// Undo the last change the user made. Returns whether there was any.
+    fn undo(&mut self) -> bool {
+        let Some(edit) = self.history.undo() else {
+            return false;
+        };
+        self.replace_stretch(edit.at, edit.inserted.len(), edit.removed);
+        true
+    }
+
+    /// Make again the change undone last. Returns whether there was any.
+    fn redo(&mut self) -> bool {
+        let Some(edit) = self.history.redo() else {
+            return false;
+        };
+        self.replace_stretch(edit.at, edit.removed.len(), edit.inserted);
+        true
+    }
+
+    /// Put `text` in place of the `length` bytes at `at`, leaving the edit point at its
+    /// end. Not an edit of the user's: neither the history nor `max_length`, which the text
+    /// met when it was there before, has a say.
+    fn replace_stretch(&mut self, at: usize, length: usize, text: String) {
+        let index = |offset: usize| {
+            self.rope
+                .utf8_offset_to_rope_index(Utf8CodeUnits(offset as u32))
+        };
+        let range = index(at)..index(at + length);
+        let end = self.rope.replace_range(range, text);
+        self.was_last_change_by_set_content = false;
+        self.clear_selection();
+        self.edit_point = end;
+    }
+
     /// Process a given `EditingAction` and return an action for the caller to execute.
     ///
     /// This is public so that it can be used in external unit tests.
     pub fn perform_editing_action(&mut self, action: EditingAction) -> KeyReaction {
+        self.edit_kind = match &action {
+            EditingAction::InsertText(..) => EditKind::Typing,
+            EditingAction::Delete | EditingAction::Backspace(..) => EditKind::Erasing,
+            EditingAction::InsertCompositionText(..) => EditKind::Composing,
+            _ => EditKind::Whole,
+        };
+        if matches!(
+            action,
+            EditingAction::MoveCursor(..) | EditingAction::EndComposition(..)
+        ) {
+            self.history.end_step();
+        }
+        let reaction = self.react_to_editing_action(action);
+        self.edit_kind = EditKind::Whole;
+        reaction
+    }
+
+    fn react_to_editing_action(&mut self, action: EditingAction) -> KeyReaction {
         match action {
+            EditingAction::Undo => {
+                if !self.undo() {
+                    return KeyReaction::Nothing;
+                }
+                KeyReaction::DispatchInput(
+                    None,
+                    IsComposing::NotComposing,
+                    InputEventType::HistoryUndo,
+                )
+            },
+            EditingAction::Redo => {
+                if !self.redo() {
+                    return KeyReaction::Nothing;
+                }
+                KeyReaction::DispatchInput(
+                    None,
+                    IsComposing::NotComposing,
+                    InputEventType::HistoryRedo,
+                )
+            },
             EditingAction::MoveCursor(direction, motion, selection) => {
                 let movement = match motion {
                     EditingMotion::Character => RopeMovement::Character,
@@ -736,7 +827,13 @@ impl<T: ClipboardProvider> TextInput<T> {
     /// Newline stripping only happens for incremental updates to the [`Rope`] as `<input>`
     /// elements currently need to store unsanitized values while being created.
     pub fn set_content(&mut self, content: DOMString) {
-        self.rope = Rope::new(content.str().replace("\r\n", "\n").replace("\r", "\n"));
+        let content = content.str().replace("\r\n", "\n").replace("\r", "\n");
+        // A script that puts back the same text, as frameworks do at each key, changes
+        // nothing; any other text is not the one the history tells of.
+        if content != self.rope.contents() {
+            self.history.clear();
+        }
+        self.rope = Rope::new(content);
         self.was_last_change_by_set_content = true;
 
         self.edit_point = self.rope.normalize_index(self.edit_point());

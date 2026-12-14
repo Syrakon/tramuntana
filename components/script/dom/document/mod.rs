@@ -12,6 +12,7 @@ pub(crate) mod documentfragment;
 pub(crate) mod documentorshadowroot;
 pub(crate) mod documenttype;
 pub(crate) mod favicon;
+mod find_in_page;
 pub(crate) mod domimplementation;
 pub(crate) mod domparser;
 pub(crate) mod editing;

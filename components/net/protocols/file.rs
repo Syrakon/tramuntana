@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use headers::{ContentLength, ContentRange, ContentType, HeaderMapExt, Range};
 use http::Method;
-use net_traits::request::Request;
+use net_traits::request::{Request, RequestMode};
 use net_traits::response::{Response, ResponseBody};
 use net_traits::{NetworkError, ResourceFetchTiming};
 use tokio::sync::mpsc::unbounded_channel;
@@ -91,7 +91,14 @@ impl ProtocolHandler for FileProtocolHander {
 
                 // Set Content-Type header.
                 let mime = mime_guess::from_path(file_path).first_or_octet_stream();
+                let is_pdf = mime.essence_str() == mime::APPLICATION_PDF.essence_str();
                 response.headers.typed_insert(ContentType::from(mime));
+                // A PDF opened from disk goes to the embedder the way one from the network
+                // does, to be shown by its viewer. Other local files keep loading as they
+                // did: their type is guessed from the name alone, and a file with no
+                // extension would otherwise turn into a download.
+                response.download = request.mode == RequestMode::Navigate && is_pdf;
+                let keep_body = !response.download;
 
                 // Setup channel to receive cross-thread messages about the file fetch
                 // operation.
@@ -106,6 +113,7 @@ impl ProtocolHandler for FileProtocolHander {
                     response.body.clone(),
                     context.cancellation_listener.clone(),
                     range,
+                    keep_body,
                 );
 
                 response

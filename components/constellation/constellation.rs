@@ -109,7 +109,8 @@ use devtools_traits::{
 use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents};
 use embedder_traits::{
-    AllowOrDeny, AnimationState, EmbedderControlId, EmbedderControlResponse, EmbedderProxy, FocusSequenceNumber,
+    AllowOrDeny, AnimationState, EmbedderControlId, EmbedderControlResponse, EmbedderProxy, FindInPageRequest,
+    FindInPageResult, FocusSequenceNumber,
     GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventOutcome, JSValue,
     JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent, MediaSessionActionType,
     MediaSessionEvent, MediaSessionPlaybackState, MouseButtonAction, MouseButtonEvent,
@@ -1082,6 +1083,15 @@ where
         };
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
+        // A document starts out heard, whatever the others in its WebView are.
+        if self
+            .webviews
+            .get(&webview_id)
+            .is_some_and(|webview| webview.muted)
+        {
+            pipeline.send_muted_message(true);
+        }
+
         self.pipelines.insert(new_pipeline_id, pipeline);
     }
 
@@ -1451,11 +1461,17 @@ where
             EmbedderToConstellationMessage::SetWebViewHidden(webview_id, hidden) => {
                 self.set_webview_hidden(webview_id, hidden);
             },
+            EmbedderToConstellationMessage::SetWebViewMuted(webview_id, muted) => {
+                self.set_webview_muted(webview_id, muted);
+            },
             EmbedderToConstellationMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
             },
             EmbedderToConstellationMessage::PaintMetric(pipeline_id, paint_metric_event) => {
                 self.handle_paint_metric(pipeline_id, paint_metric_event);
+            },
+            EmbedderToConstellationMessage::FindInPage(webview_id, request, callback) => {
+                self.find_in_page(webview_id, request, callback);
             },
             EmbedderToConstellationMessage::EvaluateJavaScript(
                 webview_id,
@@ -6042,6 +6058,45 @@ where
         for pipeline in self.pipelines.values() {
             if pipeline.webview_id == webview_id {
                 pipeline.send_throttle_messages(hidden);
+            }
+        }
+    }
+
+    /// Pass a search on to the top-level document of `webview_id`. With no document, or
+    /// none that answers, the embedder hears nothing back.
+    #[servo_tracing::instrument(skip_all)]
+    fn find_in_page(
+        &self,
+        webview_id: WebViewId,
+        request: FindInPageRequest,
+        callback: GenericCallback<FindInPageResult>,
+    ) {
+        let Some(pipeline) = self
+            .browsing_contexts
+            .get(&BrowsingContextId::from(webview_id))
+            .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
+        else {
+            return;
+        };
+        if let Err(error) = pipeline
+            .event_loop
+            .send(ScriptThreadMessage::FindInPage(pipeline.id, request, callback))
+        {
+            warn!("Sending FindInPage to script failed ({error}).");
+        }
+    }
+
+    #[servo_tracing::instrument(skip_all)]
+    fn set_webview_muted(&mut self, webview_id: WebViewId, muted: bool) {
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        if std::mem::replace(&mut webview.muted, muted) == muted {
+            return;
+        }
+        for pipeline in self.pipelines.values() {
+            if pipeline.webview_id == webview_id {
+                pipeline.send_muted_message(muted);
             }
         }
     }

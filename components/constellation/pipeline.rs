@@ -264,6 +264,16 @@ impl Pipeline {
         }
     }
 
+    /// Silence, or let be heard again, what the document of this [`Pipeline`] plays.
+    pub(crate) fn send_muted_message(&self, muted: bool) {
+        if let Err(error) = self
+            .event_loop
+            .send(ScriptThreadMessage::SetMuted(self.id, muted))
+        {
+            warn!("Sending SetMuted to script failed ({error}).");
+        }
+    }
+
     /// Set whether this [`Pipeline`] is throttled or unthrottled. If the Pipeline
     /// does not have an active Document, it will not be unthrottled until it does.
     pub(crate) fn send_throttle_messages(&self, throttled: bool) {

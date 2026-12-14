@@ -18,7 +18,7 @@ use mime::Mime;
 use net_traits::FetchTaskTarget;
 use net_traits::http_status::HttpStatus;
 use net_traits::mime_classifier::MimeClassifier;
-use net_traits::request::{Request, RequestMode};
+use net_traits::request::{Initiator, Request, RequestMode};
 use net_traits::response::Response;
 
 use crate::embedder::NetToEmbedderMsg;
@@ -29,7 +29,12 @@ use crate::fetch::methods::CancellationListener;
 /// no document can be made of. A response with no type is left to sniffing, as are the
 /// types that ask for it, and `multipart/*` stays a document so that streams do not turn
 /// into downloads that never end.
+///
+/// A request the user made to save a file is one whatever the server says it is.
 pub(crate) fn is_download(request: &Request, status: &HttpStatus, headers: &HeaderMap) -> bool {
+    if request.initiator == Initiator::Download {
+        return status.in_range(200..=299);
+    }
     request.mode == RequestMode::Navigate && response_is_file(status, headers)
 }
 
@@ -211,7 +216,7 @@ impl<Target> DownloadDiverter<Target> {
             .and_then(|value| value.trim().parse().ok());
         let (sender, receiver) = unbounded();
         let cancellation_listener = self.cancellation_listener.clone();
-        let download = Download::new(
+        let mut download = Download::new(
             url,
             suggested_file_name(headers),
             mime_type,
@@ -219,6 +224,7 @@ impl<Target> DownloadDiverter<Target> {
             receiver,
             Box::new(move || cancellation_listener.cancel()),
         );
+        download.asked_to_save = request.initiator == Initiator::Download;
         self.events = Some(sender);
         self.embedder_proxy
             .send(NetToEmbedderMsg::Download(webview_id, download));
@@ -231,7 +237,11 @@ impl<Target: FetchTaskTarget> FetchTaskTarget for DownloadDiverter<Target> {
     }
 
     fn process_response(&mut self, request: &Request, response: &Response) {
-        if response.actual_response().download {
+        // A `data:` or `blob:` URL never goes through HTTP, where `download` is set.
+        let saved_by_user = request.initiator == Initiator::Download &&
+            !response.is_network_error() &&
+            response.actual_response().status.in_range(200..=299);
+        if saved_by_user || response.actual_response().download {
             self.start(request, response);
         }
         self.inner.process_response(request, response);

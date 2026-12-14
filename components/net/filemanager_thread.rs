@@ -212,9 +212,12 @@ impl FileManager {
         res_body: ServoArc<Mutex<ResponseBody>>,
         cancellation_listener: Arc<CancellationListener>,
         range: RelativePos,
+        keep_body: bool,
     ) {
         let done_sender = done_sender.clone();
         spawn_task(async move {
+            // What was read so far: the body itself is not kept when `keep_body` is false.
+            let mut sent = 0;
             loop {
                 if cancellation_listener.cancelled() {
                     *res_body.lock() = ResponseBody::Done(vec![]);
@@ -232,7 +235,7 @@ impl FileManager {
                                     // while Rust uses half-open ranges. We add +1 here so
                                     // we don't skip the last requested byte.
                                     let remaining_bytes =
-                                        end as usize - range.start as usize - body.len() + 1;
+                                        end as usize - range.start as usize - sent + 1;
                                     if remaining_bytes <= FILE_CHUNK_SIZE {
                                         // This is the last chunk so we set buffer
                                         // len to 0 to break the reading loop.
@@ -248,7 +251,10 @@ impl FileManager {
                             buffer.len(),
                         );
                         let chunk = &buffer[0..offset];
-                        body.extend_from_slice(chunk);
+                        if keep_body {
+                            body.extend_from_slice(chunk);
+                        }
+                        sent += chunk.len();
                         let _ = done_sender.send(Data::Payload(Bytes::copy_from_slice(chunk)));
                     }
                     buffer_len
@@ -375,6 +381,7 @@ impl FileManager {
                     response.body.clone(),
                     cancellation_listener,
                     range,
+                    true,
                 );
 
                 Ok(())

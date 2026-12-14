@@ -12,7 +12,7 @@ use std::sync::Arc;
 use app_units::Au;
 use bitflags::bitflags;
 use embedder_traits::UntrustedNodeAddress;
-use euclid::{Point2D, Rect, Size2D};
+use euclid::{Point2D, Rect, Size2D, Vector2D};
 use layout_api::{
     AxesOverflow, BoxAreaType, CSSPixelRectVec, DangerousStyleElementOf, LayoutElement,
     LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse, PhysicalSides,
@@ -21,7 +21,7 @@ use layout_api::{
 use paint_api::display_list::ScrollTree;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
-use servo_base::text::Utf32CodeUnits;
+use servo_base::text::{RangeAny, Utf32CodeUnits};
 use servo_geometry::{FastLayoutTransform, au_rect_to_f32_rect, f32_rect_to_au_rect};
 use servo_url::ServoUrl;
 use style::computed_values::display::T as Display;
@@ -47,6 +47,7 @@ use style::values::generics::position::AspectRatio;
 use style::values::specified::GenericGridTemplateComponent;
 use style::values::specified::box_::DisplayInside;
 use style_traits::{CSSPixel, ParsingMode, ToCss};
+use webrender_api::ExternalScrollId;
 use webrender_api::units::LayoutPixel;
 
 use crate::cell::RefOrAtomicRef;
@@ -160,6 +161,132 @@ pub(crate) fn process_box_areas_request(
     rects
         .filter_map(move |rect| transform_au_rectangle(rect, transform))
         .collect()
+}
+
+/// The rectangles, in the viewport, of the given range of the text of `text_node`: one for
+/// each piece it was laid out in. Text has no fragments of its own to ask, so they are looked
+/// for in those of the element around it.
+#[expect(unsafe_code)]
+pub(crate) fn process_text_range_areas_request(
+    layout_thread: &LayoutThread,
+    stacking_context_tree: &StackingContextTree,
+    text_node: ServoLayoutNode<'_>,
+    range: RangeAny<Utf32CodeUnits>,
+) -> CSSPixelRectVec {
+    let mut rects = Vec::new();
+    // An element with `display: contents` has no fragments either.
+    let mut ancestor = unsafe { text_node.dangerous_flat_tree_parent() };
+    let (ancestor, fragments) = loop {
+        let Some(node) = ancestor else {
+            return rects;
+        };
+        let fragments = node.fragments_for_pseudo(None);
+        if !fragments.is_empty() {
+            break (node, fragments);
+        }
+        ancestor = unsafe { node.dangerous_flat_tree_parent() };
+    };
+
+    let scroll_tree = &stacking_context_tree.paint_info.scroll_tree;
+    let search = TextRangeSearch {
+        text_node: text_node.opaque(),
+        container: ancestor.opaque(),
+        range,
+    };
+    for fragment in &fragments {
+        let Some(content_rect) =
+            fragment.cumulative_box_area_rect(BoxAreaType::Content, layout_thread.into())
+        else {
+            continue;
+        };
+        let Some(box_fragment) = fragment.retrieve_box_fragment() else {
+            continue;
+        };
+        let Some(spatial_tree_node) = box_fragment.spatial_tree_node() else {
+            continue;
+        };
+        // The box does not move when its content is scrolled, but the text in it does. What
+        // the viewport scrolls is in the transform already.
+        let scroll_offset = box_fragment
+            .base
+            .tag
+            .filter(|_| !box_fragment.is_root_element())
+            .and_then(|tag| {
+                scroll_tree.scroll_offset(ExternalScrollId(
+                    tag.to_display_list_fragment_id(),
+                    stacking_context_tree.paint_info.pipeline_id,
+                ))
+            })
+            .unwrap_or_default();
+        let origin = content_rect.origin -
+            Vector2D::new(
+                Au::from_f32_px(scroll_offset.x),
+                Au::from_f32_px(scroll_offset.y),
+            );
+        let transform = scroll_tree.cumulative_node_to_root_transform(spatial_tree_node);
+        search.collect(fragment, origin, &mut |rect| {
+            rects.extend(transform_au_rectangle(rect, transform));
+        });
+    }
+    rects
+}
+
+struct TextRangeSearch {
+    text_node: OpaqueNode,
+    container: OpaqueNode,
+    range: RangeAny<Utf32CodeUnits>,
+}
+
+impl TextRangeSearch {
+    /// Go through the text in `parent` whose content is at `origin`.
+    fn collect(
+        &self,
+        parent: &Fragment,
+        origin: Point2D<Au, CSSPixel>,
+        found: &mut impl FnMut(Rect<Au, CSSPixel>),
+    ) {
+        let Some(children) = parent.children() else {
+            return;
+        };
+        // A line of text is laid out in several fragments, a word or so in each: they are
+        // one rectangle for who asks.
+        let mut pending: Option<Rect<Au, CSSPixel>> = None;
+        for child in children.iter() {
+            if let Fragment::Text(text) = child {
+                if text
+                    .base
+                    .tag
+                    .is_some_and(|tag| tag.node == self.text_node) &&
+                    let Some(rect) = text.rect_of_dom_range(self.range)
+                {
+                    let follows = pending.is_some_and(|last| {
+                        last.min_y() == rect.min_y() &&
+                            last.height() == rect.height() &&
+                            last.max_x() == rect.min_x()
+                    });
+                    if follows && let Some(last) = pending.as_mut() {
+                        last.size.width += rect.width();
+                    } else if let Some(last) = pending.replace(rect) {
+                        found(last.translate(origin.to_vector()));
+                    }
+                }
+                continue;
+            }
+            if let Some(last) = pending.take() {
+                found(last.translate(origin.to_vector()));
+            }
+            let Some(base) = child.base() else {
+                continue;
+            };
+            // The boxes of other elements hold text of their own, not of this one.
+            if base.tag.is_none_or(|tag| tag.node == self.container) {
+                self.collect(child, origin + base.rect().origin.to_vector(), found);
+            }
+        }
+        if let Some(last) = pending {
+            found(last.translate(origin.to_vector()));
+        }
+    }
 }
 
 pub fn process_client_rect_request(node: ServoLayoutNode<'_>) -> Rect<i32, CSSPixel> {

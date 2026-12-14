@@ -20,4 +20,5 @@ pub(crate) mod htmlselectelement;
 pub(crate) mod htmltextareaelement;
 pub(crate) mod input_type;
 pub(crate) mod text_control;
+pub(crate) mod edit_history;
 pub(crate) mod text_input;
