@@ -13,6 +13,7 @@
 //! See `docs/STAGE_2_GPU_SHARING.md` in the parent tramuntana repo for the
 //! end-to-end architecture.
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -151,6 +152,7 @@ impl std::fmt::Debug for ExternalReadLease {
 #[non_exhaustive]
 pub enum ExternalTextureDescriptor {
     /// Linux dma-buf single-plane RGBA texture.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     DmaBuf {
         /// Stable, unique id of this physical buffer (see
         /// [`ExternalGpuTexture::buffer_id`]). The compositor keys its import
@@ -180,6 +182,7 @@ pub enum ExternalFence {
     /// Linux `sync_file` fd, typically obtained via
     /// `EGL_ANDROID_native_fence_sync`. Importable into Vulkan as
     /// `VK_KHR_external_semaphore_fd` with handle type `SYNC_FD`.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     SyncFd(OwnedFd),
 }
 

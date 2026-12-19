@@ -6,9 +6,11 @@
 
 use std::cell::{Cell, RefCell, RefMut};
 use std::num::NonZeroU32;
+#[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use dpi::PhysicalSize;
@@ -407,6 +409,7 @@ impl RenderingContext for SoftwareRenderingContext {
 /// `modifier` fields are needed by the importer to construct a matching
 /// `wgpu::Texture` via `VK_EXT_external_memory_dma_buf` +
 /// `VK_EXT_image_drm_format_modifier`.
+#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub struct DmaBufHandle {
     /// Stable, unique id of the export-ring buffer this handle came from. Lets
@@ -445,18 +448,21 @@ pub struct DmaBufHandle {
     pub frame_stamp: Option<u32>,
 }
 
+#[cfg(target_os = "linux")]
 static DMA_BUF_FRAME_STAMPS: AtomicBool = AtomicBool::new(false);
 
 /// Debug mode for the dma-buf export. While on, each export writes a frame
 /// counter over two texels of the buffer (see [`DmaBufHandle::frame_stamp`])
 /// so the consumer can read it back and catch a stale, torn or unsynchronised
 /// frame. The stamp is visible: one pixel in two corners of the page.
+#[cfg(target_os = "linux")]
 pub fn set_dma_buf_frame_stamps(enabled: bool) {
     DMA_BUF_FRAME_STAMPS.store(enabled, Ordering::Relaxed);
 }
 
 /// See [`DmaBufHandle::lease`]. Cheap to clone; carries no data. Only held:
 /// the producer counts the clones of `_readers` that are alive.
+#[cfg(target_os = "linux")]
 #[derive(Clone, Debug)]
 pub struct DmaBufLease {
     _readers: Arc<()>,
@@ -464,6 +470,7 @@ pub struct DmaBufLease {
 
 /// Why [`WindowRenderingContext::export_framebuffer_dma_buf`] (or the
 /// offscreen variant) produced no handle.
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DmaBufExportError {
     /// Every buffer of the export ring is still leased by the consumer. The
@@ -475,6 +482,7 @@ pub enum DmaBufExportError {
 
 /// What the consumer of an exported dma-buf can import. See
 /// [`WindowRenderingContext::export_framebuffer_dma_buf`].
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DmaBufImporter<'a> {
     /// The DRM nodes of the consumer's GPU as `(major, minor)`. A buffer
@@ -504,6 +512,7 @@ pub struct WindowRenderingContext {
     /// fd. Each call to `export_framebuffer_dma_buf` blits surfman's FBO
     /// onto our private texture (GPU-to-GPU) and dups the cached fd. See
     /// `docs/STAGE_2_GPU_SHARING.md`.
+    #[cfg(target_os = "linux")]
     dma_buf_cache: RefCell<dma_buf_export::CacheSlot>,
 }
 
@@ -561,6 +570,7 @@ impl WindowRenderingContext {
         Ok(Self {
             size: Cell::new(size),
             surfman_context,
+            #[cfg(target_os = "linux")]
             dma_buf_cache: RefCell::default(),
         })
     }
@@ -595,6 +605,7 @@ impl WindowRenderingContext {
         Ok(Self {
             size: Cell::new(size),
             surfman_context,
+            #[cfg(target_os = "linux")]
             dma_buf_cache: RefCell::default(),
         })
     }
@@ -737,6 +748,7 @@ impl WindowRenderingContext {
     /// `Unavailable` when none works or GL renders on another GPU; `None`
     /// lets the driver pick, for a consumer that cannot say. A ring that
     /// cannot be built is not retried until the size or `importer` changes.
+    #[cfg(target_os = "linux")]
     pub fn export_framebuffer_dma_buf(
         &self,
         importer: Option<DmaBufImporter<'_>>,
@@ -983,6 +995,7 @@ pub struct OffscreenRenderingContext {
     /// Stage 2 dma-buf export cache for this context's FBO (tramuntana). Sized
     /// to `size`; rebuilt when the offscreen FBO is resized. Mirrors the cache
     /// on [`WindowRenderingContext`] but sources from our own framebuffer.
+    #[cfg(target_os = "linux")]
     dma_buf_cache: RefCell<dma_buf_export::CacheSlot>,
 }
 
@@ -1000,6 +1013,7 @@ impl OffscreenRenderingContext {
             parent_context,
             size: Cell::new(size),
             framebuffer,
+            #[cfg(target_os = "linux")]
             dma_buf_cache: RefCell::default(),
         }
     }
@@ -1016,6 +1030,7 @@ impl OffscreenRenderingContext {
     /// `Unavailable` when none works or GL renders on another GPU; `None`
     /// lets the driver pick, for a consumer that cannot say. A ring that
     /// cannot be built is not retried until the size or `importer` changes.
+    #[cfg(target_os = "linux")]
     pub fn export_framebuffer_dma_buf(
         &self,
         importer: Option<DmaBufImporter<'_>>,
@@ -1237,6 +1252,7 @@ fn print_diagnostics_information_on_context_creation_failure(
 /// exclusively, blit the framebuffer onto it each frame on the GPU, and
 /// export that one. The dma-buf fd and EGLImage are cached across frames
 /// and only torn down on resize.
+#[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 mod dma_buf_export {
     use std::ffi::{CStr, c_char, c_void};
