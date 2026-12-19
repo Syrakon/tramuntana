@@ -88,6 +88,12 @@ pub(crate) trait LinuxClient {
     fn reveal_path(&self, path: PathBuf);
     fn write_to_primary(&self, item: ClipboardItem);
     fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_secret_to_clipboard(&self, text: String) {
+        self.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    fn clear_secret_from_clipboard(&self) -> bool {
+        false
+    }
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn active_window(&self) -> Option<AnyWindowHandle>;
@@ -640,6 +646,14 @@ impl<P: LinuxClient + 'static> Platform for LinuxPlatform<P> {
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         self.inner.write_to_clipboard(item)
+    }
+
+    fn write_secret_to_clipboard(&self, text: String) {
+        self.inner.write_secret_to_clipboard(text)
+    }
+
+    fn clear_secret_from_clipboard(&self) -> bool {
+        self.inner.clear_secret_from_clipboard()
     }
 
     fn read_from_primary(&self) -> Option<ClipboardItem> {

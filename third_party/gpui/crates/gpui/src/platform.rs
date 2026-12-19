@@ -225,6 +225,19 @@ pub trait Platform: 'static {
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem);
 
+    /// Write a secret to the clipboard, marked as one for the clipboard
+    /// managers that know the mark where the platform has such a mark.
+    fn write_secret_to_clipboard(&self, text: String) {
+        self.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// Take the secret last written with `write_secret_to_clipboard` off the
+    /// clipboard, if it is still there, with or without the focus. `false`
+    /// when the platform cannot tell, and the caller has to do it.
+    fn clear_secret_from_clipboard(&self) -> bool {
+        false
+    }
+
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

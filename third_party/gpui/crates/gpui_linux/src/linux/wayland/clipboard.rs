@@ -16,6 +16,9 @@ use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 /// Text mime types that we'll offer to other programs.
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
     ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+/// What marks a selection as a secret, for clipboard managers not to keep it:
+/// KDE's, which the others follow. Its content is the word `secret`.
+pub(crate) const SECRET_MIME_TYPE: &str = "x-kde-passwordManagerHint";
 pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 
 /// Text mime types that we'll accept from other programs.
@@ -159,6 +162,11 @@ impl Clipboard {
         self.contents = Some(item);
     }
 
+    /// Forget what this process put on the clipboard.
+    pub fn forget(&mut self) {
+        self.contents = None;
+    }
+
     pub fn set_primary(&mut self, item: ClipboardItem) {
         self.primary_contents = Some(item);
     }
@@ -177,7 +185,11 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        if mime_type == SECRET_MIME_TYPE {
+            self.send_internal(fd, b"secret".to_vec());
+            return;
+        }
         if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
             self.send_internal(fd, text.as_bytes().to_owned());
         }

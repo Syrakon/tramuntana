@@ -83,7 +83,7 @@ use crate::linux::{
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, open_uri_internal,
     read_fd, reveal_path_internal,
     wayland::{
-        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
+        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, SECRET_MIME_TYPE, TEXT_MIME_TYPES},
         cursor::Cursor,
         serial::{SerialKind, SerialTracker},
         to_shape,
@@ -258,6 +258,8 @@ pub(crate) struct WaylandClientState {
     cursor_style: Option<CursorStyle>,
     cursor_hidden_window: Option<WaylandWindowStatePtr>,
     clipboard: Clipboard,
+    /// What offers the secret this process put on the clipboard, while it is there.
+    secret_source: Option<wl_data_source::WlDataSource>,
     data_offers: Vec<DataOffer<WlDataOffer>>,
     primary_data_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
     cursor: Cursor,
@@ -420,6 +422,34 @@ impl WaylandClientStatePtr {
 }
 
 impl WaylandClientState {
+    /// Put `item` on the clipboard, which a window of this process has to have
+    /// the focus for. A secret is marked as one.
+    fn put_on_clipboard(&mut self, item: gpui::ClipboardItem, secret: bool) {
+        let (Some(data_device_manager), Some(data_device)) = (
+            self.globals.data_device_manager.clone(),
+            self.data_device.clone(),
+        ) else {
+            return;
+        };
+        if self.mouse_focused_window.is_none() && self.keyboard_focused_window.is_none() {
+            return;
+        }
+        self.clipboard.set(item);
+        let serial = self
+            .serial_tracker
+            .latest_of(&[SerialKind::KeyPress, SerialKind::MousePress]);
+        let data_source = data_device_manager.create_data_source(&self.globals.qh, ());
+        for mime_type in TEXT_MIME_TYPES {
+            data_source.offer(mime_type.to_string());
+        }
+        data_source.offer(self.clipboard.self_mime());
+        if secret {
+            data_source.offer(SECRET_MIME_TYPE.to_string());
+        }
+        data_device.set_selection(Some(&data_source), serial);
+        self.secret_source = secret.then_some(data_source);
+    }
+
     fn hide_cursor_until_mouse_moves(&mut self) {
         if self.cursor_hidden_window.is_some() {
             return;
@@ -727,6 +757,7 @@ impl WaylandClient {
             cursor_style: None,
             cursor_hidden_window: None,
             clipboard: Clipboard::new(conn.clone(), handle.clone()),
+            secret_source: None,
             data_offers: Vec::new(),
             primary_data_offer: None,
             cursor,
@@ -964,25 +995,25 @@ impl LinuxClient for WaylandClient {
     }
 
     fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
+        self.0.borrow_mut().put_on_clipboard(item, false);
+    }
+
+    fn write_secret_to_clipboard(&self, text: String) {
+        self.0
+            .borrow_mut()
+            .put_on_clipboard(gpui::ClipboardItem::new_string(text), true);
+    }
+
+    fn clear_secret_from_clipboard(&self) -> bool {
         let mut state = self.0.borrow_mut();
-        let (Some(data_device_manager), Some(data_device)) = (
-            state.globals.data_device_manager.clone(),
-            state.data_device.clone(),
-        ) else {
-            return;
-        };
-        if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
-            state.clipboard.set(item);
-            let serial = state
-                .serial_tracker
-                .latest_of(&[SerialKind::KeyPress, SerialKind::MousePress]);
-            let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
-            for mime_type in TEXT_MIME_TYPES {
-                data_source.offer(mime_type.to_string());
-            }
-            data_source.offer(state.clipboard.self_mime());
-            data_device.set_selection(Some(&data_source), serial);
+        // Writing to the clipboard takes the focus. Destroying the source of
+        // the selection does not, and leaves the clipboard with none. With no
+        // source kept, something else has been copied since.
+        if let Some(source) = state.secret_source.take() {
+            source.destroy();
+            state.clipboard.forget();
         }
+        true
     }
 
     fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
@@ -2437,13 +2468,18 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
         _: &QueueHandle<Self>,
     ) {
         let client = this.get_client();
-        let state = client.borrow_mut();
+        let mut state = client.borrow_mut();
 
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
                 state.clipboard.send(mime_type, fd);
             }
             wl_data_source::Event::Cancelled => {
+                // Something else was copied over the secret.
+                if state.secret_source.as_ref() == Some(data_source) {
+                    state.secret_source = None;
+                    state.clipboard.forget();
+                }
                 data_source.destroy();
             }
             _ => {}

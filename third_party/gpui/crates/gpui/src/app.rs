@@ -1246,6 +1246,19 @@ impl App {
         self.platform.write_to_clipboard(item)
     }
 
+    /// Writes a secret to the platform clipboard, marked as one where the
+    /// platform has a mark for it.
+    pub fn write_secret_to_clipboard(&self, text: String) {
+        self.platform.write_secret_to_clipboard(text)
+    }
+
+    /// Takes the secret last written with [`Self::write_secret_to_clipboard`]
+    /// off the clipboard if it is still there, with or without the focus.
+    /// `false` when the platform cannot tell, and the caller has to do it.
+    pub fn clear_secret_from_clipboard(&self) -> bool {
+        self.platform.clear_secret_from_clipboard()
+    }
+
     /// Reads data from the primary selection buffer.
     /// Only available on Linux.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
