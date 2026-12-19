@@ -1445,6 +1445,14 @@ pub fn run_content_process(token: String) {
         );
     }
 
+    // On macOS the plugins of GStreamer are loaded here, before any content is: they are files
+    // beside the binary, which the sandbox does not let this process read.
+    #[cfg(target_os = "macos")]
+    if matches!(unprivileged_content, UnprivilegedContent::ScriptEventLoop(_)) {
+        media_platform::init();
+        ServoMedia::get();
+    }
+
     // Enter the sandbox if necessary.
     if opts::get().sandbox {
         create_sandbox();
@@ -1454,6 +1462,7 @@ pub fn run_content_process(token: String) {
 
     match unprivileged_content {
         UnprivilegedContent::ScriptEventLoop(new_event_loop_info) => {
+            #[cfg(not(target_os = "macos"))]
             media_platform::init();
 
             register_system_memory_reporter_for_event_loop(&new_event_loop_info);
