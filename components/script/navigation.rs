@@ -230,7 +230,7 @@ impl InProgressLoad {
     pub(crate) fn request_builder(&mut self) -> RequestBuilder {
         let client_origin = match self.load_data.load_origin {
             LoadOrigin::Script(ref initiator_origin) => initiator_origin.immutable().clone(),
-            _ => ImmutableOrigin::new_opaque(),
+            _ => ImmutableOrigin::new_opaque_for_embedder(),
         };
 
         let id = self.pipeline_id;

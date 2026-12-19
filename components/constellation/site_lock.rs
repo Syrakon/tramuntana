@@ -85,9 +85,13 @@ impl SiteLock {
 
     /// Whether a page of this site may act as `origin`. Opaque origins are each their own,
     /// and nothing is stored under one that another page could reach, so any process may
-    /// use them.
+    /// use them. Those of the embedder's own pages are the exception, as they are trusted
+    /// with more than a page of the web: no process of a site may take one.
     pub(crate) fn allows_origin(&self, origin: &ImmutableOrigin) -> bool {
         match origin {
+            ImmutableOrigin::Opaque(_) if origin.embedder_scheme().is_some() => {
+                *self == SiteLock::Opaque
+            },
             ImmutableOrigin::Opaque(_) => true,
             ImmutableOrigin::Tuple(..) => SiteLock::of_origin(origin) == *self,
         }
@@ -677,6 +681,15 @@ mod tests {
         let lock = SiteLock::new(None, false);
         assert!(lock.allows_origin(&ImmutableOrigin::new_opaque()));
         assert!(!lock.allows_url(&url("https://example.com/")));
+    }
+
+    #[test]
+    fn a_site_does_not_pass_for_a_page_of_the_embedder() {
+        let page = url("rumb://vault").origin();
+        let site = Host::Domain("example.com".to_owned());
+        assert!(SiteLock::new(None, false).allows_origin(&page));
+        assert!(!SiteLock::new(Some(site.clone()), false).allows_origin(&page));
+        assert!(!SiteLock::new(Some(site), true).allows_origin(&page));
     }
 
     #[test]

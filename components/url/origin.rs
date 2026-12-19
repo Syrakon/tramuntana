@@ -62,7 +62,16 @@ impl ImmutableOrigin {
         }
 
         match url.origin() {
-            Origin::Opaque(_) => ImmutableOrigin::new_opaque(),
+            Origin::Opaque(_) => ImmutableOrigin::Opaque(OpaqueOrigin {
+                id: Uuid::new_v4(),
+                is_for_data_worker_from_secure_context: false,
+                is_file_origin: false,
+                // The URLs of these schemes are written by pages.
+                embedder: match url.scheme() {
+                    "about" | "blob" | "data" | "javascript" => None,
+                    scheme => Some(EmbedderOrigin::Scheme(scheme.to_owned())),
+                },
+            }),
             Origin::Tuple(scheme, host, port) => ImmutableOrigin::Tuple(scheme, host, port),
         }
     }
@@ -81,6 +90,7 @@ impl ImmutableOrigin {
             id: Uuid::new_v4(),
             is_for_data_worker_from_secure_context: false,
             is_file_origin: false,
+            embedder: None,
         })
     }
 
@@ -90,6 +100,7 @@ impl ImmutableOrigin {
             id: Uuid::new_v4(),
             is_for_data_worker_from_secure_context: true,
             is_file_origin: false,
+            embedder: None,
         })
     }
 
@@ -98,6 +109,17 @@ impl ImmutableOrigin {
             id: Uuid::new_v4(),
             is_for_data_worker_from_secure_context: false,
             is_file_origin: true,
+            embedder: None,
+        })
+    }
+
+    /// The origin of what the embedder does itself, such as loading what the user typed.
+    pub fn new_opaque_for_embedder() -> ImmutableOrigin {
+        ImmutableOrigin::Opaque(OpaqueOrigin {
+            id: Uuid::new_v4(),
+            is_for_data_worker_from_secure_context: false,
+            is_file_origin: false,
+            embedder: Some(EmbedderOrigin::Itself),
         })
     }
 
@@ -140,6 +162,29 @@ impl ImmutableOrigin {
             self,
             ImmutableOrigin::Opaque(OpaqueOrigin {
                 is_file_origin: true,
+                ..
+            })
+        )
+    }
+
+    /// The scheme of the embedder's own whose page has this origin, if it is one. A frame
+    /// sandboxed into an opaque origin has none, whatever its document.
+    pub fn embedder_scheme(&self) -> Option<&str> {
+        match self {
+            ImmutableOrigin::Opaque(OpaqueOrigin {
+                embedder: Some(EmbedderOrigin::Scheme(scheme)),
+                ..
+            }) => Some(scheme),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the origin of what the embedder does itself, and no page.
+    pub fn is_embedder(&self) -> bool {
+        matches!(
+            self,
+            ImmutableOrigin::Opaque(OpaqueOrigin {
+                embedder: Some(EmbedderOrigin::Itself),
                 ..
             })
         )
@@ -226,6 +271,17 @@ pub struct OpaqueOrigin {
     ///
     /// See <https://github.com/whatwg/html/issues/3099>.
     is_file_origin: bool,
+    /// Whose this origin is, when it is the embedder's and not a page's of the web.
+    embedder: Option<EmbedderOrigin>,
+}
+
+/// What of the embedder an opaque origin is of.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+enum EmbedderOrigin {
+    /// A page at a URL of a scheme the embedder serves.
+    Scheme(String),
+    /// What the embedder does with no page asking.
+    Itself,
 }
 
 malloc_size_of_is_0!(OpaqueOrigin);
