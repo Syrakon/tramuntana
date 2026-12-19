@@ -718,6 +718,53 @@ fragment float4 polychrome_sprite_fragment(
   return color;
 }
 
+struct ExternalSpriteVertexOutput {
+  float4 position [[position]];
+  float2 texture_position;
+  float clip_distance [[clip_distance]][4];
+};
+
+struct ExternalSpriteFragmentInput {
+  float4 position [[position]];
+  float2 texture_position;
+};
+
+vertex ExternalSpriteVertexOutput external_sprite_vertex(
+    uint unit_vertex_id [[vertex_id]],
+    constant float2 *unit_vertices [[buffer(ExternalSpriteInputIndex_Vertices)]],
+    constant ExternalSpriteInstance &sprite
+    [[buffer(ExternalSpriteInputIndex_Sprite)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(ExternalSpriteInputIndex_ViewportSize)]]) {
+  float2 unit_vertex = unit_vertices[unit_vertex_id];
+  float4 device_position =
+      to_device_position(unit_vertex, sprite.bounds, viewport_size);
+  float4 clip_distance = distance_from_clip_rect(unit_vertex, sprite.bounds,
+                                                 sprite.content_mask.bounds);
+  // The producer is OpenGL, whose first row is the bottom one.
+  float2 texture_position = float2(unit_vertex.x, 1.0 - unit_vertex.y);
+  return ExternalSpriteVertexOutput{
+      device_position,
+      texture_position,
+      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+}
+
+fragment float4 external_sprite_fragment(
+    ExternalSpriteFragmentInput input [[stage_in]],
+    constant ExternalSpriteInstance &sprite
+    [[buffer(ExternalSpriteInputIndex_Sprite)]],
+    texture2d<float> external_texture
+    [[texture(ExternalSpriteInputIndex_Texture)]]) {
+  constexpr sampler external_texture_sampler(mag_filter::linear,
+                                             min_filter::linear);
+  float4 color =
+      external_texture.sample(external_texture_sampler, input.texture_position);
+  float distance =
+      quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+  color.a *= sprite.opacity * saturate(0.5 - distance);
+  return color;
+}
+
 struct PathRasterizationVertexOutput {
   float4 position [[position]];
   float2 st_position;

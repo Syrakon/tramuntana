@@ -23,6 +23,8 @@ use surfman::{Adapter, Connection};
 use webrender_api::{DocumentId, FontInstancePlatformOptions, FontVariation};
 
 pub mod display_list;
+#[cfg(target_os = "macos")]
+pub mod io_surface_export;
 pub mod rendering_context;
 pub mod viewport_description;
 

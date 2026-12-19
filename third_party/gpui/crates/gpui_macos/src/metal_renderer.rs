@@ -1,3 +1,4 @@
+use crate::external_textures::ExternalTextures;
 use crate::metal_atlas::MetalAtlas;
 use anyhow::Result;
 use block::ConcreteBlock;
@@ -7,9 +8,9 @@ use cocoa::{
     quartzcore::AutoresizingMask,
 };
 use gpui::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, MonochromeSprite, PaintSurface,
-    Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
-    Surface, Underline, point, size,
+    AtlasTextureId, Background, Bounds, ContentMask, Corners, DevicePixels, ExternalSprite,
+    MonochromeSprite, PaintSurface, Path, Point, PolychromeSprite, PrimitiveBatch, Quad,
+    ScaledPixels, Scene, Shadow, Size, Surface, Underline, point, size,
 };
 #[cfg(any(test, feature = "test-support"))]
 use image::RgbaImage;
@@ -125,11 +126,13 @@ pub(crate) struct MetalRenderer {
     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
+    external_sprites_pipeline_state: metal::RenderPipelineState,
     unit_vertices: metal::Buffer,
     #[allow(clippy::arc_with_non_send_sync)]
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: core_video::metal_texture_cache::CVMetalTextureCache,
+    external_textures: ExternalTextures,
     path_intermediate_texture: Option<metal::Texture>,
     path_intermediate_msaa_texture: Option<metal::Texture>,
     path_sample_count: u32,
@@ -318,6 +321,14 @@ impl MetalRenderer {
             "surface_fragment",
             MTLPixelFormat::BGRA8Unorm,
         );
+        let external_sprites_pipeline_state = build_pipeline_state(
+            &device,
+            &library,
+            "external_sprites",
+            "external_sprite_vertex",
+            "external_sprite_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+        );
 
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), is_apple_gpu));
@@ -340,10 +351,12 @@ impl MetalRenderer {
             monochrome_sprites_pipeline_state,
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
+            external_sprites_pipeline_state,
             unit_vertices,
             instance_buffer_pool,
             sprite_atlas,
             core_video_texture_cache,
+            external_textures: ExternalTextures::default(),
             path_intermediate_texture: None,
             path_intermediate_msaa_texture: None,
             path_sample_count: PATH_SAMPLE_COUNT,
@@ -846,9 +859,12 @@ impl MetalRenderer {
                 // The backdrop is not read back here yet: what lies under a
                 // blurred region shows unblurred.
                 PrimitiveBatch::BackdropBlurs(_) => true,
-                PrimitiveBatch::ExternalSprites(_) => {
-                    // Stage 2 cross-API texture handoff. macOS port would use
-                    // IOSurface; not wired in the Metal renderer yet.
+                PrimitiveBatch::ExternalSprites(range) => {
+                    self.draw_external_sprites(
+                        &scene.external_sprites[range],
+                        viewport_size,
+                        command_encoder,
+                    );
                     true
                 }
             };
@@ -868,6 +884,16 @@ impl MetalRenderer {
         }
 
         command_encoder.end_encoding();
+
+        // Tell the producers of the external textures once the GPU is done
+        // reading them.
+        let leases = self.external_textures.finish_frame();
+        if !leases.is_empty() {
+            let leases = Cell::new(leases);
+            let block = ConcreteBlock::new(move |_| drop(leases.take()));
+            let block = block.copy();
+            command_buffer.add_completed_handler(&block);
+        }
 
         if !self.is_unified_memory {
             // Sync the instance buffer to the GPU
@@ -1487,6 +1513,48 @@ impl MetalRenderer {
         }
         true
     }
+
+    /// Each sprite has a texture of its own, so each is a draw of its own. One
+    /// whose producer has no frame yet is not drawn.
+    fn draw_external_sprites(
+        &mut self,
+        sprites: &[ExternalSprite],
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) {
+        command_encoder.set_render_pipeline_state(&self.external_sprites_pipeline_state);
+        command_encoder.set_vertex_buffer(
+            ExternalSpriteInputIndex::Vertices as u64,
+            Some(&self.unit_vertices),
+            0,
+        );
+        command_encoder.set_vertex_bytes(
+            ExternalSpriteInputIndex::ViewportSize as u64,
+            mem::size_of_val(&viewport_size) as u64,
+            ptr::from_ref(&viewport_size).cast(),
+        );
+        for sprite in sprites {
+            let Some(texture) = self
+                .external_textures
+                .texture(&self.device, sprite.handle.as_ref())
+            else {
+                continue;
+            };
+            let instance = ExternalSpriteInstance {
+                bounds: sprite.bounds,
+                content_mask: sprite.content_mask,
+                corner_radii: sprite.corner_radii,
+                opacity: sprite.opacity,
+            };
+            let index = ExternalSpriteInputIndex::Sprite as u64;
+            let length = mem::size_of_val(&instance) as u64;
+            command_encoder.set_vertex_bytes(index, length, ptr::from_ref(&instance).cast());
+            command_encoder.set_fragment_bytes(index, length, ptr::from_ref(&instance).cast());
+            command_encoder
+                .set_fragment_texture(ExternalSpriteInputIndex::Texture as u64, Some(&texture));
+            command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 6);
+        }
+    }
 }
 
 fn new_command_encoder_for_texture<'a>(
@@ -1669,6 +1737,14 @@ enum SurfaceInputIndex {
 }
 
 #[repr(C)]
+enum ExternalSpriteInputIndex {
+    Vertices = 0,
+    Sprite = 1,
+    ViewportSize = 2,
+    Texture = 3,
+}
+
+#[repr(C)]
 enum PathRasterizationInputIndex {
     Vertices = 0,
     ViewportSize = 1,
@@ -1685,6 +1761,16 @@ pub struct PathSprite {
 pub struct SurfaceBounds {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
+}
+
+/// What the shaders need of an `ExternalSprite`.
+#[derive(Clone, Debug, PartialEq)]
+#[repr(C)]
+pub struct ExternalSpriteInstance {
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+    pub opacity: f32,
 }
 
 #[cfg(any(test, feature = "test-support"))]

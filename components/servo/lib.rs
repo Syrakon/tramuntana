@@ -75,6 +75,10 @@ pub use net_traits::CookieSource;
 // fleshed out public domains API if we want to expose it.
 pub use net_traits::pub_domains::{is_reg_domain, registered_domain_name};
 pub use paint::{ViewportScrollExtent, WebRenderDebugOption};
+#[cfg(target_os = "macos")]
+pub use paint_api::io_surface_export::{
+    IoSurfaceExportError, IoSurfaceHandle, IoSurfaceLease, SharedIoSurface,
+};
 #[cfg(target_os = "linux")]
 pub use paint_api::rendering_context::{
     DmaBufExportError, DmaBufHandle, DmaBufImporter, DmaBufLease, set_dma_buf_frame_stamps,

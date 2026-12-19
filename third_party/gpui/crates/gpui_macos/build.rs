@@ -61,6 +61,8 @@ mod macos_build {
             "PathSprite".into(),
             "SurfaceInputIndex".into(),
             "SurfaceBounds".into(),
+            "ExternalSpriteInputIndex".into(),
+            "ExternalSpriteInstance".into(),
             "TransformationMatrix".into(),
         ]);
         config.no_includes = true;

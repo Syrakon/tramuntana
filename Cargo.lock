@@ -9251,6 +9251,7 @@ name = "servo-paint-api"
 version = "0.7.0"
 dependencies = [
  "bitflags 2.13.2",
+ "cgl",
  "crossbeam-channel",
  "dpi",
  "euclid",
@@ -9262,6 +9263,8 @@ dependencies = [
  "libloading 0.8.9",
  "log",
  "malloc_size_of_derive",
+ "objc2-core-foundation",
+ "objc2-io-surface",
  "parking_lot",
  "raw-window-handle",
  "rustc-hash 2.1.3",

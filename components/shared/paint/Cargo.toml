@@ -52,5 +52,10 @@ khronos-egl = { workspace = true }
 libc = { workspace = true }
 libloading = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+cgl = { workspace = true }
+objc2-core-foundation = { workspace = true }
+objc2-io-surface = { workspace = true }
+
 [lints]
 workspace = true

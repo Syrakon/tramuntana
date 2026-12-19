@@ -367,10 +367,29 @@ and draws it as a gpui image. The next export that works switches the tab
 back. `RUMB_CPU_FRAMES=1` forces the CPU path for every tab: for a driver
 the export breaks on, and for testing that path.
 
+## macOS
+
+The same design, with other handles:
+
+- **Export** (`components/shared/paint/io_surface_export.rs`): a ring of two
+  BGRA IOSurfaces. Each is bound to a `GL_TEXTURE_RECTANGLE` texture with
+  `CGLTexImageIOSurface2D`, and the tab's framebuffer is blitted into a free
+  one. `Busy`, `Unavailable`, the leases and the timeout mean what they do for
+  dma-bufs.
+- **Import** (`gpui_macos`, `external_textures.rs`): Metal makes a texture of
+  the surface, kept per `buffer_id`. The lease is released when the command
+  buffer that samples it completes.
+- **Fence**: OpenGL has no fence Metal can wait for. The export leaves a GL
+  sync object, which only a thread with the GL context can ask, so the engine's
+  tick asks it and gpui only gets a frame once it has signalled. A frame can
+  therefore reach the screen one tick later than on Linux.
+
+Frame stamps are not implemented there.
+
 ## Out of scope
 
-- macOS (IOSurface): different path entirely, not covered here.
-- Windows (D3D11/D3D12 shared resources via NT handles): same.
+- Windows (D3D11/D3D12 shared resources via NT handles): different path
+  entirely, not covered here.
 - Wayland subsurfaces (let the compositor composite directly): rejected
   because it would push the browser chrome out of the engine.
 

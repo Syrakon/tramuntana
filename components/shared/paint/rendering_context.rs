@@ -30,6 +30,9 @@ use surfman::{
 };
 use webrender_api::units::{DeviceIntRect, DevicePixel};
 
+#[cfg(target_os = "macos")]
+use crate::io_surface_export::{self, IoSurfaceExportError, IoSurfaceHandle};
+
 /// The `RenderingContext` trait defines a set of methods for managing
 /// an OpenGL or GLES rendering context.
 /// Implementors of this trait are responsible for handling the creation,
@@ -997,6 +1000,9 @@ pub struct OffscreenRenderingContext {
     /// on [`WindowRenderingContext`] but sources from our own framebuffer.
     #[cfg(target_os = "linux")]
     dma_buf_cache: RefCell<dma_buf_export::CacheSlot>,
+    /// The IOSurfaces this framebuffer is exported through, sized to `size`.
+    #[cfg(target_os = "macos")]
+    io_surface_ring: RefCell<io_surface_export::RingSlot>,
 }
 
 type RenderToParentCallback = Box<dyn Fn(&glow::Context, Rect<i32>) + Send + Sync>;
@@ -1015,7 +1021,42 @@ impl OffscreenRenderingContext {
             framebuffer,
             #[cfg(target_os = "linux")]
             dma_buf_cache: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            io_surface_ring: RefCell::default(),
         }
+    }
+
+    /// Tramuntana-only: copy this offscreen context's framebuffer, on the GPU,
+    /// into an IOSurface the embedder can sample from Metal.
+    ///
+    /// The copy may not be done when this returns: sample the surface only once
+    /// [`Self::io_surface_is_written`] says so. A ring of surfaces that cannot be
+    /// built is not retried until the size changes.
+    #[cfg(target_os = "macos")]
+    pub fn export_framebuffer_io_surface(&self) -> Result<IoSurfaceHandle, IoSurfaceExportError> {
+        self.parent_context
+            .make_current()
+            .map_err(|_| IoSurfaceExportError::Unavailable)?;
+        let source_fbo = self.framebuffer.borrow().framebuffer_id;
+        io_surface_export::blit_and_export(
+            &mut self.io_surface_ring.borrow_mut(),
+            self.size.get(),
+            source_fbo,
+            &self.parent_context.gleam_gl_api(),
+        )
+    }
+
+    /// Whether the GPU has finished writing the frame `handle` was exported
+    /// with. Does not wait for it.
+    #[cfg(target_os = "macos")]
+    pub fn io_surface_is_written(&self, handle: &IoSurfaceHandle) -> bool {
+        if let Err(error) = self.parent_context.make_current() {
+            // Without the context the fence cannot be asked; a frame that may
+            // be half drawn beats a tab that never changes again.
+            warn!("IOSurface export: no GL context to ask for a fence: {error:?}");
+            return true;
+        }
+        self.io_surface_ring.borrow_mut().is_written(handle)
     }
 
     /// Tramuntana-only: export this offscreen context's framebuffer as a

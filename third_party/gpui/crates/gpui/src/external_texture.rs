@@ -7,8 +7,10 @@
 //!   `EGL_MESA_image_dma_buf_export`, imported into Vulkan/wgpu via
 //!   `VK_EXT_external_memory_dma_buf` + `VK_EXT_image_drm_format_modifier`.
 //!
-//! Future platforms (IOSurface on macOS, NT handles on Windows) plug in by
-//! adding variants to [`ExternalTextureDescriptor`] and [`ExternalFence`].
+//! - On macOS: an IOSurface, which Metal samples directly.
+//!
+//! Future platforms (NT handles on Windows) plug in by adding variants to
+//! [`ExternalTextureDescriptor`] and [`ExternalFence`].
 //!
 //! See `docs/STAGE_2_GPU_SHARING.md` in the parent tramuntana repo for the
 //! end-to-end architecture.
@@ -147,7 +149,7 @@ impl std::fmt::Debug for ExternalReadLease {
 }
 
 /// Platform-tagged handle to a GPU texture exported by another process or
-/// graphics API. Currently only Linux's dma-buf path is wired up.
+/// graphics API.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ExternalTextureDescriptor {
@@ -168,6 +170,19 @@ pub enum ExternalTextureDescriptor {
         stride: u32,
         /// Plane offset in bytes (usually 0 for single-plane RGBA).
         offset: u32,
+        /// Texture width in pixels.
+        width: u32,
+        /// Texture height in pixels.
+        height: u32,
+    },
+    /// A single-plane BGRA IOSurface.
+    ///
+    /// Metal has no way to wait for another API's fence, so the producer only
+    /// hands over a surface once the GPU has finished writing it.
+    #[cfg(target_os = "macos")]
+    IoSurface {
+        /// The surface, retained until gpui drops its import.
+        surface: objc2_core_foundation::CFRetained<objc2_io_surface::IOSurfaceRef>,
         /// Texture width in pixels.
         width: u32,
         /// Texture height in pixels.

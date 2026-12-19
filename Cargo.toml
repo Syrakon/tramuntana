@@ -61,6 +61,7 @@ bytes = { version = "1.0", features = ["serde"] }
 cbc = { version = "0.2", features = ["alloc", "zeroize"] }
 cc = "1.2"
 cfg-if = "1.0.4"
+cgl = "0.3.2"
 chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
 chardetng = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
@@ -176,6 +177,7 @@ objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 objc2-core-text = "0.3.2"
 objc2-foundation = { version = "0.3.1", default-features = false }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef"] }
 ocb3 = "0.2"
 ohos-abilitykit-sys = "0.1.6"
 ohos-deviceinfo = "0.1.0"
