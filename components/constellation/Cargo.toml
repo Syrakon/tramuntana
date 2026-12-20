@@ -72,6 +72,9 @@ webxr-api = { workspace = true }
 http = { workspace = true }
 servo-default-resources = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["process", "signal"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 gaol = { workspace = true }
 

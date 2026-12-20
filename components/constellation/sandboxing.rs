@@ -156,12 +156,13 @@ pub fn spawn_multiprocess(
         setup_common(&mut command, token);
 
         let profile = content_process_sandbox_profile();
-        crate::process_manager::Process::Sandboxed(
-            Sandbox::new(profile)
-                .start(&mut command)
-                .expect("Failed to start sandboxed child process!")
-                .pid as u32,
-        )
+        let started = Sandbox::new(profile)
+            .start(&mut command)
+            .expect("Failed to start sandboxed child process!");
+        // `gaol` does not check whether `fork` failed: it hands out the -1 as a pid.
+        let child = crate::process_manager::SandboxedChild::new(started.pid)
+            .ok_or_else(|| ipc_channel::IpcError::Io(std::io::Error::last_os_error()))?;
+        crate::process_manager::Process::Sandboxed(child)
     } else {
         let mut child_process = command_for_self();
         setup_common(&mut child_process, token);

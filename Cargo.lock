@@ -8401,6 +8401,7 @@ dependencies = [
  "landlock",
  "libc",
  "log",
+ "nix",
  "parking_lot",
  "rand 0.10.3",
  "rustc-hash 2.1.3",
