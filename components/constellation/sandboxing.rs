@@ -59,6 +59,14 @@ pub fn content_process_sandbox_profile() -> Profile {
         Operation::FileReadMetadata(PathPattern::Literal(PathBuf::from("/Library"))),
         Operation::FileReadMetadata(PathPattern::Literal(PathBuf::from("/System"))),
         Operation::FileReadMetadata(PathPattern::Literal(PathBuf::from("/etc"))),
+        // The time zone: `/etc/localtime` is a link into `/var/db/timezone`, and both `/etc` and
+        // `/var` are links into `/private`. Without it every page believes it is in UTC.
+        Operation::FileReadMetadata(PathPattern::Literal(PathBuf::from("/var"))),
+        Operation::FileReadMetadata(PathPattern::Literal(PathBuf::from("/private"))),
+        Operation::FileReadAll(PathPattern::Literal(PathBuf::from("/private/etc/localtime"))),
+        Operation::FileReadAll(PathPattern::Subpath(PathBuf::from(
+            "/private/var/db/timezone",
+        ))),
         Operation::SystemInfoRead,
         Operation::PlatformSpecific(platform::macos::Operation::MachLookup(
             b"com.apple.FontServer".to_vec(),
