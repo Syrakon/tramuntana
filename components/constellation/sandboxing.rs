@@ -63,6 +63,21 @@ pub fn content_process_sandbox_profile() -> Profile {
         Operation::PlatformSpecific(platform::macos::Operation::MachLookup(
             b"com.apple.FontServer".to_vec(),
         )),
+        // Sound: the page's process plays it itself. CoreAudio finds the device through
+        // `audiohald`, gets the component that drives it from the registrar, loads it from disk,
+        // and hands the samples over in shared memory. Without any one of them GStreamer falls
+        // back to a sink that plays to nobody, and says nothing. `audiohald` also serves the
+        // microphone, which macOS itself keeps behind the user's permission.
+        Operation::PlatformSpecific(platform::macos::Operation::MachLookup(
+            b"com.apple.audio.audiohald".to_vec(),
+        )),
+        Operation::PlatformSpecific(platform::macos::Operation::MachLookup(
+            b"com.apple.audio.AudioComponentRegistrar".to_vec(),
+        )),
+        Operation::FileReadAll(PathPattern::Subpath(PathBuf::from(
+            "/System/Library/Components/CoreAudio.component",
+        ))),
+        Operation::PlatformSpecific(platform::macos::Operation::SharedMemory("AudioIO")),
     ];
 
     operations.extend(

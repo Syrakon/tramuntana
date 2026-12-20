@@ -10,7 +10,7 @@ members = [
     "tests/unit/*",
 ]
 default-members = ["ports/servoshell"]
-exclude = [".cargo", "support/crown", "third_party/gpui", "third_party/zed-font-kit", "third_party/mozjs-sys", "third_party/taffy"]
+exclude = [".cargo", "support/crown", "third_party/gpui", "third_party/zed-font-kit", "third_party/mozjs-sys", "third_party/taffy", "third_party/gaol"]
 
 [workspace.package]
 version = "0.7.0"
@@ -459,6 +459,10 @@ mozjs_sys = { path = "third_party/mozjs-sys" }
 # Taffy 0.14.0 with calc() counted as a fixed track sizing function, so
 # repeat(auto-fill, minmax(min(17rem, 100%), 1fr)) fills the row.
 taffy = { path = "third_party/taffy" }
+
+# Gaol 0.2.1 with a rule for shared memory, which the sound of macOS is played
+# through.
+gaol = { path = "third_party/gaol" }
 
 # If you need to temporarily test Servo with a local fork of some upstream
 # crate, add that here. Use the form:
