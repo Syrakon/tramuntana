@@ -54,7 +54,9 @@ pub(crate) fn Platform() -> DOMString {
 #[expect(non_snake_case)]
 #[cfg(target_os = "macos")]
 pub(crate) fn Platform() -> DOMString {
-    DOMString::from_static("Mac")
+    // Every browser says this, on Apple silicon too. A value that does not match
+    // the user agent makes YouTube reject the session within a minute.
+    DOMString::from_static("MacIntel")
 }
 
 #[expect(non_snake_case)]
