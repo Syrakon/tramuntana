@@ -280,13 +280,13 @@ pub struct MemoryReport {
 #[derive(Debug, Deserialize, Serialize)]
 pub enum ProfilerMsg {
     /// Register a Reporter with the memory profiler. The String is only used to identify the
-    /// reporter so it can be unregistered later. The String must be distinct from that used by any
-    /// other registered reporter otherwise a panic will occur.
+    /// reporter so it can be unregistered later. It must be distinct from that used by any other
+    /// live reporter: registering a name again replaces the reporter that had it.
     RegisterReporter(String, Reporter),
 
     /// Unregister a Reporter with the memory profiler. The String must match the name given when
-    /// the reporter was registered. If the String does not match the name of a registered reporter
-    /// a panic will occur.
+    /// the reporter was registered. A name that is not registered is ignored, since a process
+    /// may end before it registers its reporter.
     UnregisterReporter(String),
 
     /// Tells the memory profiler to shut down.
