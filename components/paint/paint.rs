@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::create_dir_all;
+use std::mem;
 use std::rc::Rc;
 #[cfg(feature = "webgl")]
 use std::thread::JoinHandle;
@@ -23,7 +24,7 @@ use image::RgbaImage;
 use log::{debug, warn};
 use paint_api::rendering_context::RenderingContext;
 use paint_api::{
-    PaintMessage, PaintProxy, PainterSurfmanDetails, PainterSurfmanDetailsMap,
+    ImageUpdate, PaintMessage, PaintProxy, PainterSurfmanDetails, PainterSurfmanDetailsMap,
     WebRenderExternalImageIdManager, WebViewTrait,
 };
 use profile_traits::mem::{
@@ -38,6 +39,7 @@ use servo_canvas_traits::webgl::{WebGLContextId, WebGLThreads};
 use servo_config::pref;
 use servo_constellation_traits::EmbedderToConstellationMessage;
 use servo_geometry::DeviceIndependentPixel;
+use smallvec::SmallVec;
 use style_traits::CSSPixel;
 #[cfg(feature = "webgl")]
 use surfman::Device;
@@ -800,6 +802,7 @@ impl Paint {
             },
             _ => true,
         });
+        drop_superseded_image_updates(&mut messages);
 
         for message in messages {
             self.handle_browser_message(message);
@@ -1033,5 +1036,153 @@ impl Paint {
             .collect();
 
         let _ = result_sender.send((font_keys, font_instance_keys));
+    }
+}
+
+/// Leave out of `messages` each new set of pixels for an image that a later
+/// message replaces whole: only the last can be seen. A playing video sends
+/// one per frame, and when they arrive faster than they are painted, every
+/// stale one would still be copied and uploaded. The backlog then grows
+/// without bound, holding gigabytes of frames, and whatever waits behind it
+/// (quitting, for one) waits as long.
+///
+/// Updates with an epoch are kept: a canvas waits for each of them by number.
+/// Adding or deleting an image in between ends what a later update replaces.
+fn drop_superseded_image_updates(messages: &mut Vec<PaintMessage>) {
+    let mut replaced_later: HashSet<ImageKey> = HashSet::new();
+    for message in messages.iter_mut().rev() {
+        let PaintMessage::UpdateImages(_, updates) = message else {
+            continue;
+        };
+        let mut kept = SmallVec::with_capacity(updates.len());
+        for update in mem::take(updates).into_iter().rev() {
+            match &update {
+                ImageUpdate::UpdateImage(key, _, _, None) => {
+                    if !replaced_later.insert(*key) {
+                        continue;
+                    }
+                },
+                ImageUpdate::AddImage(key, ..) | ImageUpdate::DeleteImage(key) => {
+                    replaced_later.remove(key);
+                },
+                ImageUpdate::UpdateImage(..) | ImageUpdate::UpdateImageForAnimation(..) => {},
+            }
+            kept.push(update);
+        }
+        kept.reverse();
+        *updates = kept;
+    }
+    messages.retain(
+        |message| !matches!(message, PaintMessage::UpdateImages(_, updates) if updates.is_empty()),
+    );
+}
+
+#[cfg(test)]
+mod image_update_tests {
+    use paint_api::{ImageUpdate, PaintMessage, SerializableImageData};
+    use servo_base::Epoch;
+    use servo_base::generic_channel::GenericSharedMemory;
+    use servo_base::id::TEST_PAINTER_ID;
+    use webrender_api::{
+        IdNamespace, ImageDescriptor, ImageDescriptorFlags, ImageFormat, ImageKey,
+    };
+
+    use super::drop_superseded_image_updates;
+
+    fn key(n: u32) -> ImageKey {
+        ImageKey::new(IdNamespace(1), n)
+    }
+
+    fn pixels(key: ImageKey, epoch: Option<Epoch>) -> ImageUpdate {
+        let descriptor =
+            ImageDescriptor::new(1, 1, ImageFormat::BGRA8, ImageDescriptorFlags::empty());
+        let data = SerializableImageData::Raw(GenericSharedMemory::from_bytes(&[0; 4]));
+        ImageUpdate::UpdateImage(key, descriptor, data, epoch)
+    }
+
+    fn message(updates: Vec<ImageUpdate>) -> PaintMessage {
+        PaintMessage::UpdateImages(TEST_PAINTER_ID, updates.into_iter().collect())
+    }
+
+    /// What is left, as (image, epoch) for updates and image for the rest.
+    fn left(messages: &[PaintMessage]) -> Vec<Vec<String>> {
+        messages
+            .iter()
+            .map(|message| match message {
+                PaintMessage::UpdateImages(_, updates) => updates
+                    .iter()
+                    .map(|update| match update {
+                        ImageUpdate::UpdateImage(key, _, _, epoch) => {
+                            format!("update {} {:?}", key.1, epoch.map(|e| e.0))
+                        },
+                        ImageUpdate::AddImage(key, ..) => format!("add {}", key.1),
+                        ImageUpdate::DeleteImage(key) => format!("delete {}", key.1),
+                        ImageUpdate::UpdateImageForAnimation(key, _) => {
+                            format!("animate {}", key.1)
+                        },
+                    })
+                    .collect(),
+                _ => vec!["other".to_owned()],
+            })
+            .collect()
+    }
+
+    /// Of a run of video frames for one image, only the last is copied.
+    #[test]
+    fn only_the_last_frame_of_an_image_is_kept() {
+        let mut messages = vec![
+            message(vec![pixels(key(1), None)]),
+            message(vec![pixels(key(2), None)]),
+            message(vec![pixels(key(1), None), ImageUpdate::DeleteImage(key(7))]),
+            message(vec![pixels(key(1), None)]),
+        ];
+        drop_superseded_image_updates(&mut messages);
+        assert_eq!(
+            left(&messages),
+            [
+                vec!["update 2 None"],
+                vec!["delete 7"],
+                vec!["update 1 None"]
+            ]
+        );
+    }
+
+    /// A canvas waits for each numbered update, so none of them is dropped.
+    #[test]
+    fn updates_with_an_epoch_are_all_kept() {
+        let mut messages = vec![
+            message(vec![pixels(key(1), Some(Epoch(1)))]),
+            message(vec![pixels(key(1), Some(Epoch(2)))]),
+        ];
+        drop_superseded_image_updates(&mut messages);
+        assert_eq!(
+            left(&messages),
+            [vec!["update 1 Some(1)"], vec!["update 1 Some(2)"]]
+        );
+    }
+
+    /// An update before the image is deleted and added again is not the one
+    /// a later update replaces.
+    #[test]
+    fn deleting_or_adding_the_image_ends_the_run() {
+        let descriptor =
+            ImageDescriptor::new(1, 1, ImageFormat::BGRA8, ImageDescriptorFlags::empty());
+        let data = SerializableImageData::Raw(GenericSharedMemory::from_bytes(&[0; 4]));
+        let mut messages = vec![
+            message(vec![pixels(key(1), None)]),
+            message(vec![ImageUpdate::DeleteImage(key(1))]),
+            message(vec![ImageUpdate::AddImage(key(1), descriptor, data, false)]),
+            message(vec![pixels(key(1), None)]),
+        ];
+        drop_superseded_image_updates(&mut messages);
+        assert_eq!(
+            left(&messages),
+            [
+                vec!["update 1 None"],
+                vec!["delete 1"],
+                vec!["add 1"],
+                vec!["update 1 None"]
+            ]
+        );
     }
 }
